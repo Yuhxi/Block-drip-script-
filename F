@@ -1,103 +1,275 @@
-
--- BLOCK DRIP | DELTA
--- Owner Code: xy
+-- ==========================================================
+-- Car Detector ESP + Auto Wash | Developed by: A_1g
+-- Executor: Delta (Mobile)
+-- ==========================================================
 
 local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-local Player = Players.LocalPlayer
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
-local Gui = Instance.new("ScreenGui")
-Gui.Name = "BlockDrip"
-Gui.ResetOnSpawn = false
-Gui.Parent = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
 
-local Main = Instance.new("Frame")
-Main.Size = UDim2.fromOffset(300, 270)
-Main.Position = UDim2.new(.5,-150,.5,-135)
-Main.BackgroundColor3 = Color3.fromRGB(20,22,32)
-Main.Parent = Gui
+local CONFIG = {
+    DetectRadius = 90,          -- مدى رصد السيارة القادمة (studs)
+    WashTriggerRadius = 24,     -- المسافة التي يبدأ عندها الضغط على التنظيف
+    HoldDuration = 5.2,         -- مدة الضغط المتوقعة (مطابقة لشريط التقدم)
+    WashButtonPos = Vector2.new(0.87, 0.61), -- موقع زر HOLD TO WASH النسبي على الشاشة
+    CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
+}
 
-Instance.new("UICorner",Main).CornerRadius =
-    UDim.new(0,12)
-
-local function Label(text,y,size)
-    local L = Instance.new("TextLabel")
-    L.Size = UDim2.new(1,-20,0,size or 35)
-    L.Position = UDim2.fromOffset(10,y)
-    L.BackgroundTransparency = 1
-    L.Text = text
-    L.TextColor3 = Color3.new(1,1,1)
-    L.TextSize = 16
-    L.Font = Enum.Font.GothamBold
-    L.Parent = Main
-    return L
+-- إزالة الواجهة القديمة
+if CoreGui:FindFirstChild("A_1g_CarWashHub") then
+    CoreGui.A_1g_CarWashHub:Destroy()
 end
 
-Label("BLOCK DRIP | OWNER XY",10,35)
+-- مجلد اللوحات فوق السيارات
+local TagFolder = CoreGui:FindFirstChild("A_1g_CarTags") or Instance.new("Folder")
+TagFolder.Name = "A_1g_CarTags"
+TagFolder.Parent = CoreGui
 
-local Status = Label("Status: OFF",55,30)
+-- بناء الواجهة
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "A_1g_CarWashHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
 
-local function Button(name,y,callback)
-    local B = Instance.new("TextButton")
-    B.Size = UDim2.new(1,-30,0,40)
-    B.Position = UDim2.fromOffset(15,y)
-    B.BackgroundColor3 = Color3.fromRGB(43,65,100)
-    B.TextColor3 = Color3.new(1,1,1)
-    B.Text = name
-    B.Font = Enum.Font.GothamBold
-    B.TextSize = 14
-    B.Parent = Main
-    Instance.new("UICorner",B).CornerRadius =
-        UDim.new(0,8)
-    B.MouseButton1Click:Connect(callback)
-    return B
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 300, 0, 235)
+Frame.Position = UDim2.new(0.04, 0, 0.25, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 14)
+local stroke = Instance.new("UIStroke", Frame)
+stroke.Color = Color3.fromRGB(168, 85, 247)
+stroke.Thickness = 1.8
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 46)
+Title.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
+Title.Text = "⚡ A_1g | CAR ESP & AUTO WASH ⚡"
+Title.TextColor3 = Color3.fromRGB(255, 215, 0)
+Title.TextSize = 14
+Title.Font = Enum.Font.GothamBold
+Title.Parent = Frame
+Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 14)
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(0.9, 0, 0, 24)
+Status.Position = UDim2.new(0.05, 0, 0, 52)
+Status.BackgroundTransparency = 1
+Status.Text = "الحالة: بانتظار التفعيل"
+Status.TextColor3 = Color3.fromRGB(216, 180, 254)
+Status.TextSize = 12
+Status.Font = Enum.Font.GothamMedium
+Status.Parent = Frame
+
+local function makeBtn(text, yPos, cb)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0.88, 0, 0, 42)
+    b.Position = UDim2.new(0.06, 0, 0, yPos)
+    b.BackgroundColor3 = Color3.fromRGB(24, 20, 34)
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(248, 245, 255)
+    b.TextSize = 13
+    b.Font = Enum.Font.GothamSemibold
+    b.Parent = Frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+    local s = Instance.new("UIStroke", b)
+    s.Color = Color3.fromRGB(120, 60, 200)
+    s.Thickness = 1.2
+
+    local state = false
+    b.MouseButton1Click:Connect(function()
+        state = not state
+        b.BackgroundColor3 = state and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(24, 20, 34)
+        s.Color = state and Color3.fromRGB(255, 215, 0) or Color3.fromRGB(120, 60, 200)
+        cb(state, b)
+    end)
+    return b
 end
 
-local enabled = false
+local espEnabled = false
+local autoWashEnabled = false
+local isWashing = false
 
-Button("START AUTO WASH",100,function()
-    enabled = true
-    Status.Text = "Status: ON"
-end)
+local function getHRP()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
 
-Button("STOP AUTO WASH",150,function()
-    enabled = false
-    Status.Text = "Status: OFF"
-end)
+local function getAnchorPart(model)
+    if model:IsA("BasePart") then return model end
+    if model.PrimaryPart then return model.PrimaryPart end
+    return model:FindFirstChildWhichIsA("BasePart", true)
+end
 
-Button("CLOSE",200,function()
-    enabled = false
-    Gui:Destroy()
-end)
+local function looksLikeCar(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    if obj:IsDescendantOf(LocalPlayer.Character or workspace) == false then return false end
+    if Players:GetPlayerFromCharacter(obj:IsA("Model") and obj or obj.Parent) then return false end
 
--- Drag GUI
-local dragging = false
-local startPos
-local startInput
-
-Main.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        startInput = input.Position
-        startPos = Main.Position
+    local nameLower = obj.Name:lower()
+    for _, kw in ipairs(CONFIG.CarKeywords) do
+        if nameLower:find(kw, 1, true) then
+            return true
+        end
     end
-end)
-
-UIS.InputChanged:Connect(function(input)
-    if dragging and input.UserInputType ==
-        Enum.UserInputType.Touch then
-        local d = input.Position - startInput
-        Main.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + d.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + d.Y
-        )
+    if obj:IsA("Model") and obj:FindFirstChildWhichIsA("VehicleSeat", true) then
+        return true
     end
+    return false
+end
+
+local function ensureBillboard(car, anchor)
+    local tagName = "Tag_" .. tostring(car:GetDebugId())
+    local gui = TagFolder:FindFirstChild(tagName)
+    if not gui then
+        gui = Instance.new("BillboardGui")
+        gui.Name = tagName
+        gui.Adornee = anchor
+        gui.Size = UDim2.new(0, 190, 0, 44)
+        gui.StudsOffset = Vector3.new(0, 5.5, 0)
+        gui.AlwaysOnTop = true
+        gui.Parent = TagFolder
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = "Label"
+        lbl.Size = UDim2.new(1, 0, 1, 0)
+        lbl.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+        lbl.BackgroundTransparency = 0.25
+        lbl.TextColor3 = Color3.fromRGB(255, 215, 0)
+        lbl.TextStrokeTransparency = 0.2
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 13
+        lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+    end
+    return gui
+end
+
+local function clearTags()
+    for _, child in ipairs(TagFolder:GetChildren()) do
+        child:Destroy()
+    end
+end
+
+local function triggerWashAction()
+    if isWashing then return end
+    isWashing = true
+    Status.Text = "الحالة: جاري ضغط زر التنظيف..."
+
+    task.spawn(function()
+        -- 1) محاولة تفعيل ProximityPrompt / ClickDetector إن وُجدت
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("ProximityPrompt") and (obj.ActionText:lower():find("wash") or obj.ObjectText:lower():find("wash") or obj.Name:lower():find("wash")) then
+                if fireproximityprompt then
+                    pcall(function() fireproximityprompt(obj) end)
+                end
+            elseif obj:IsA("ClickDetector") and obj.Parent and obj.Parent.Name:lower():find("wash") then
+                if fireclickdetector then
+                    pcall(function() fireclickdetector(obj) end)
+                end
+            end
+        end
+
+        -- 2) محاكاة الضغط المستمر على زر HOLD TO WASH في الجوال
+        local vp = Camera.ViewportSize
+        local x = vp.X * CONFIG.WashButtonPos.X
+        local y = vp.Y * CONFIG.WashButtonPos.Y
+
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        end)
+
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if tool then
+            pcall(function() tool:Activate() end)
+        end
+
+        task.wait(CONFIG.HoldDuration)
+
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end)
+
+        Status.Text = "الحالة: اكتمل التنظيف"
+        task.wait(1.5)
+        isWashing = false
+    end)
+end
+
+makeBtn("كشف السيارات + الاسم: متوقف", 82, function(state, btn)
+    espEnabled = state
+    btn.Text = state and "كشف السيارات + الاسم: شغال ✅" or "كشف السيارات + الاسم: متوقف"
+    if not state then clearTags() end
 end)
 
-UIS.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
+makeBtn("تنظيف تلقائي عند وصول السيارة: متوقف", 132, function(state, btn)
+    autoWashEnabled = state
+    btn.Text = state and "تنظيف تلقائي عند وصول السيارة: شغال ✅" or "تنظيف تلقائي عند وصول السيارة: متوقف"
+end)
+
+local Footer = Instance.new("TextLabel")
+Footer.Size = UDim2.new(1, 0, 0, 24)
+Footer.Position = UDim2.new(0, 0, 1, -26)
+Footer.BackgroundTransparency = 1
+Footer.Text = "A_1g | Delta Car Wash Helper"
+Footer.TextColor3 = Color3.fromRGB(192, 132, 252)
+Footer.TextSize = 11
+Footer.Font = Enum.Font.GothamMedium
+Footer.Parent = Frame
+
+-- حلقة الرصد والتنظيف
+task.spawn(function()
+    while task.wait(0.35) do
+        local hrp = getHRP()
+        if not hrp then continue end
+
+        local activeIds = {}
+        local nearestWashDist = math.huge
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if looksLikeCar(obj) then
+                local anchor = getAnchorPart(obj)
+                if anchor then
+                    local dist = (anchor.Position - hrp.Position).Magnitude
+                    if dist <= CONFIG.DetectRadius then
+                        if dist < nearestWashDist then
+                            nearestWashDist = dist
+                        end
+
+                        if espEnabled then
+                            local gui = ensureBillboard(obj, anchor)
+                            activeIds[gui.Name] = true
+                            local lbl = gui:FindFirstChild("Label")
+                            if lbl then
+                                lbl.Text = string.format("🚗 %s | %dm", obj.Name, math.floor(dist))
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if espEnabled then
+            for _, tag in ipairs(TagFolder:GetChildren()) do
+                if not activeIds[tag.Name] then
+                    tag:Destroy()
+                end
+            end
+        end
+
+        if autoWashEnabled and nearestWashDist <= CONFIG.WashTriggerRadius then
+            triggerWashAction()
+        elseif autoWashEnabled and not isWashing then
+            Status.Text = "الحالة: يراقب قدوم السيارة..."
+        end
     end
 end)
