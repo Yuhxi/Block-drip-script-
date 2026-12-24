@@ -1,0 +1,103 @@
+
+-- BLOCK DRIP | DELTA
+-- Owner Code: xy
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Player = Players.LocalPlayer
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "BlockDrip"
+Gui.ResetOnSpawn = false
+Gui.Parent = game:GetService("CoreGui")
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(300, 270)
+Main.Position = UDim2.new(.5,-150,.5,-135)
+Main.BackgroundColor3 = Color3.fromRGB(20,22,32)
+Main.Parent = Gui
+
+Instance.new("UICorner",Main).CornerRadius =
+    UDim.new(0,12)
+
+local function Label(text,y,size)
+    local L = Instance.new("TextLabel")
+    L.Size = UDim2.new(1,-20,0,size or 35)
+    L.Position = UDim2.fromOffset(10,y)
+    L.BackgroundTransparency = 1
+    L.Text = text
+    L.TextColor3 = Color3.new(1,1,1)
+    L.TextSize = 16
+    L.Font = Enum.Font.GothamBold
+    L.Parent = Main
+    return L
+end
+
+Label("BLOCK DRIP | OWNER XY",10,35)
+
+local Status = Label("Status: OFF",55,30)
+
+local function Button(name,y,callback)
+    local B = Instance.new("TextButton")
+    B.Size = UDim2.new(1,-30,0,40)
+    B.Position = UDim2.fromOffset(15,y)
+    B.BackgroundColor3 = Color3.fromRGB(43,65,100)
+    B.TextColor3 = Color3.new(1,1,1)
+    B.Text = name
+    B.Font = Enum.Font.GothamBold
+    B.TextSize = 14
+    B.Parent = Main
+    Instance.new("UICorner",B).CornerRadius =
+        UDim.new(0,8)
+    B.MouseButton1Click:Connect(callback)
+    return B
+end
+
+local enabled = false
+
+Button("START AUTO WASH",100,function()
+    enabled = true
+    Status.Text = "Status: ON"
+end)
+
+Button("STOP AUTO WASH",150,function()
+    enabled = false
+    Status.Text = "Status: OFF"
+end)
+
+Button("CLOSE",200,function()
+    enabled = false
+    Gui:Destroy()
+end)
+
+-- Drag GUI
+local dragging = false
+local startPos
+local startInput
+
+Main.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        startInput = input.Position
+        startPos = Main.Position
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType ==
+        Enum.UserInputType.Touch then
+        local d = input.Position - startInput
+        Main.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + d.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + d.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
