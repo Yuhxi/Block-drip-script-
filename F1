@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | WASH & BANK HUB (v2026.12 - Classic Hold + AI Chat + Diag)
+-- A_1g | WASH & BANK HUB (v2026.12 - Classic Hold + AI + Presents)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -34,6 +34,13 @@ local CONFIG = {
     MaxHoldDuration = 20.0,
     WashButtonPos = Vector2.new(0.87, 0.62),
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
+
+    -- إيفنت البرنتس
+    PresentKeywords = { "present", "presents", "gift", "gifts", "holiday", "xmas", "christmas", "ornament", "هدية", "برنت" },
+    PresentESP = true,
+    AutoCollectPresents = false,
+    PresentCollectInterval = 2.5,
+    PresentSearchRadius = 600,
 
     -- البنك والمشي التلقائي
     BankInterval = 22,
@@ -100,7 +107,7 @@ local CONFIG = {
     AntiAFK = true,
 
     -- AI & API Key
-    AIProvider = "gemini", -- "gemini" أو "openai"
+    AIProvider = "gemini",
     AIModel = "gemini-2.5-flash",
     AIApiKey = "",
     AIAutoTuneHold = true,
@@ -118,6 +125,9 @@ local function serializeConfig()
     return {
         HoldDuration = CONFIG.HoldDuration,
         WashButtonPos = { CONFIG.WashButtonPos.X, CONFIG.WashButtonPos.Y },
+        PresentESP = CONFIG.PresentESP,
+        AutoCollectPresents = CONFIG.AutoCollectPresents,
+        PresentCollectInterval = CONFIG.PresentCollectInterval,
         BankInterval = CONFIG.BankInterval,
         AutoWashOnArrive = CONFIG.AutoWashOnArrive,
         AutoDepositAfterWash = CONFIG.AutoDepositAfterWash,
@@ -153,6 +163,9 @@ local function applyConfigData(data)
     if type(data.WashButtonPos) == "table" and #data.WashButtonPos == 2 then
         CONFIG.WashButtonPos = Vector2.new(data.WashButtonPos[1], data.WashButtonPos[2])
     end
+    if type(data.PresentESP) == "boolean" then CONFIG.PresentESP = data.PresentESP end
+    if type(data.AutoCollectPresents) == "boolean" then CONFIG.AutoCollectPresents = data.AutoCollectPresents end
+    if type(data.PresentCollectInterval) == "number" then CONFIG.PresentCollectInterval = data.PresentCollectInterval end
     if type(data.BankInterval) == "number" then CONFIG.BankInterval = data.BankInterval end
     if type(data.AutoWashOnArrive) == "boolean" then CONFIG.AutoWashOnArrive = data.AutoWashOnArrive end
     if type(data.AutoDepositAfterWash) == "boolean" then CONFIG.AutoDepositAfterWash = data.AutoDepositAfterWash end
@@ -220,6 +233,8 @@ local HighlightFolder = Instance.new("Folder"); HighlightFolder.Name = "A_1g_Hig
 local Stats = {
     washCount = 0,
     bankCount = 0,
+    presentsCollected = 0,
+    presentsFound = 0,
     lastBankResult = "لم يتم",
     lastAIAdvice = "جاهز للتحليل",
 }
@@ -237,19 +252,30 @@ local ActionLock = {
 
 local HubFrameRef = nil
 local DiagLabelRef = nil
+local PresentStatusRef = nil
 
 local function updateDiag(extra)
     if not DiagLabelRef then return end
     local keyState = (CONFIG.AIApiKey ~= "" and "محفوظ") or "غير مضبوط"
     DiagLabelRef.Text = string.format(
-        "لوحة A_1g | غسيل: %d | بنك: %s (%d) | AI: %s (%s)%s",
+        "لوحة A_1g | غسيل: %d | برنتس: %d/%d | AI: %s (%s)%s",
         Stats.washCount,
-        Stats.lastBankResult,
-        Stats.bankCount,
+        Stats.presentsCollected,
+        Stats.presentsFound,
         CONFIG.AIProvider,
         keyState,
         extra and (" | " .. extra) or ""
     )
+end
+
+local function updatePresentStatus()
+    if PresentStatusRef then
+        PresentStatusRef.Text = string.format(
+            "🎁 برنتس مكتشف: %d | تم التجميع: %d",
+            Stats.presentsFound,
+            Stats.presentsCollected
+        )
+    end
 end
 
 local function jitterWait(base)
@@ -295,6 +321,85 @@ local function looksLikeCar(obj)
     end
     if obj:IsA("Model") and obj:FindFirstChildWhichIsA("VehicleSeat", true) then return true end
     return false
+end
+
+local function looksLikePresent(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local char = getChar()
+    if char and obj:IsDescendantOf(char) then return false end
+    if not obj:IsDescendantOf(Workspace) then return false end
+    if matchesKeywords(obj.Name, CONFIG.PresentKeywords) then
+        return true
+    end
+    for _, d in ipairs(obj:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and matchesKeywords(d.ActionText .. " " .. d.ObjectText .. " " .. d.Name, CONFIG.PresentKeywords) then
+            return true
+        end
+    end
+    return false
+end
+
+local function scanPresents(maxDist)
+    local hrp = getHRP()
+    local results = {}
+    local seen = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if looksLikePresent(obj) then
+            local target = obj:IsA("BasePart") and obj or getAnchorPart(obj)
+            if target and not seen[target] then
+                seen[target] = true
+                local dist = hrp and (target.Position - hrp.Position).Magnitude or 0
+                if dist <= (maxDist or CONFIG.PresentSearchRadius) then
+                    table.insert(results, { obj = obj, part = target, dist = dist })
+                end
+            end
+        end
+    end
+    table.sort(results, function(a, b) return a.dist < b.dist end)
+    Stats.presentsFound = #results
+    updatePresentStatus()
+    return results
+end
+
+local function interactWithPresent(entry)
+    local hrp = getHRP()
+    if not hrp or not entry or not entry.part or not entry.part.Parent then return false end
+
+    local collected = false
+    setCharacterNoclip(true)
+    pcall(function()
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.CFrame = entry.part.CFrame + Vector3.new(0, 2.5, 0)
+    end)
+
+    if firetouchinterest then
+        pcall(function()
+            firetouchinterest(hrp, entry.part, 0)
+            task.wait(0.06)
+            firetouchinterest(hrp, entry.part, 1)
+            collected = true
+        end)
+    end
+
+    for _, d in ipairs(entry.obj:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and fireproximityprompt then
+            pcall(function()
+                d.RequiresLineOfSight = false
+                d.MaxActivationDistance = math.max(d.MaxActivationDistance, 30)
+                fireproximityprompt(d)
+                collected = true
+            end)
+        elseif d:IsA("ClickDetector") and fireclickdetector then
+            pcall(function()
+                fireclickdetector(d)
+                collected = true
+            end)
+        end
+    end
+
+    task.wait(0.18)
+    setCharacterNoclip(false)
+    return collected or not entry.part.Parent
 end
 
 local function isGuiVisible(obj)
@@ -637,9 +742,7 @@ end
 local function buildRecentChatContext()
     local startIdx = math.max(1, #AIChatMessages - 5)
     local lines = {}
-    for i = startIdx, #AIChatMessages do
-        table.insert(lines, AIChatMessages[i])
-    end
+    for i = startIdx, #AIChatMessages do table.insert(lines, AIChatMessages[i]) end
     return table.concat(lines, "\n")
 end
 
@@ -650,12 +753,8 @@ local function askAIAdvisor(promptText, onDone)
     if cleanPrompt == "" then cleanPrompt = "ما أفضل خطوة الآن للغسيل والبنك؟" end
 
     local localAdvice = string.format(
-        "الفلوس: $%d | الغسيل: %d (%.1fs) | البنك: %d | اقتراح: %s",
-        cash,
-        Stats.washCount,
-        CONFIG.HoldDuration,
-        Stats.bankCount,
-        (cash >= 5000 and "حوّل للبنك الآن" or "أكمل دورة غسيل")
+        "الفلوس: $%d | الغسيل: %d (%.1fs) | البرنتس: %d/%d",
+        cash, Stats.washCount, CONFIG.HoldDuration, Stats.presentsCollected, Stats.presentsFound
     )
 
     if CONFIG.AIAutoTuneHold and Stats.washCount > 0 and Stats.bankCount == 0 and CONFIG.HoldDuration < 8.0 then
@@ -665,7 +764,7 @@ local function askAIAdvisor(promptText, onDone)
 
     if not req or CONFIG.AIApiKey == "" then
         Stats.lastAIAdvice = localAdvice
-        onDone(localAdvice .. " (رد محلي - أضف API Key للربط المباشر)")
+        onDone(localAdvice .. " (رد محلي)")
         return
     end
 
@@ -673,8 +772,8 @@ local function askAIAdvisor(promptText, onDone)
         local reply = nil
         local contextStr = buildRecentChatContext()
         local fullUserPrompt = string.format(
-            "الحالة الحالية: Hand=$%d | Wash=%d | Bank=%d | Hold=%.1fs\nالمحادثة الأخيرة:\n%s\nسؤال المستخدم: %s",
-            cash, Stats.washCount, Stats.bankCount, CONFIG.HoldDuration, contextStr, cleanPrompt
+            "Hand=$%d | Wash=%d | Presents=%d/%d\n%s\nسؤال: %s",
+            cash, Stats.washCount, Stats.presentsCollected, Stats.presentsFound, contextStr, cleanPrompt
         )
 
         if CONFIG.AIProvider == "openai" then
@@ -682,14 +781,11 @@ local function askAIAdvisor(promptText, onDone)
                 return req({
                     Url = "https://api.openai.com/v1/chat/completions",
                     Method = "POST",
-                    Headers = {
-                        ["Content-Type"] = "application/json",
-                        ["Authorization"] = "Bearer " .. CONFIG.AIApiKey,
-                    },
+                    Headers = { ["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. CONFIG.AIApiKey },
                     Body = HttpService:JSONEncode({
                         model = CONFIG.AIModel ~= "" and CONFIG.AIModel or "gpt-4o-mini",
                         messages = {
-                            { role = "system", content = "أنت مساعد دردشة سريع داخل روبلوكس للغسيل والبنك. أجب بالعربية بوضوح واختصار." },
+                            { role = "system", content = "أجب بالعربية بوضوح واختصار." },
                             { role = "user", content = fullUserPrompt },
                         },
                         max_tokens = 220,
@@ -698,9 +794,7 @@ local function askAIAdvisor(promptText, onDone)
             end)
             if ok and res and res.Body then
                 local decOk, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
-                if decOk and d and d.choices and d.choices[1] and d.choices[1].message then
-                    reply = d.choices[1].message.content
-                end
+                if decOk and d and d.choices and d.choices[1] and d.choices[1].message then reply = d.choices[1].message.content end
             end
         else
             local model = CONFIG.AIModel ~= "" and CONFIG.AIModel or "gemini-2.5-flash"
@@ -710,26 +804,18 @@ local function askAIAdvisor(promptText, onDone)
                     Url = url,
                     Method = "POST",
                     Headers = { ["Content-Type"] = "application/json" },
-                    Body = HttpService:JSONEncode({
-                        contents = {{
-                            parts = {{
-                                text = "أجب بالعربية بوضوح واختصار كمساعد دردشة داخل روبلوكس:\n" .. fullUserPrompt
-                            }}
-                        }}
-                    }),
+                    Body = HttpService:JSONEncode({ contents = {{ parts = {{ text = fullUserPrompt }} }} }),
                 })
             end)
             if ok and res and res.Body then
                 local decOk, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
-                if decOk and d and d.candidates and d.candidates[1] and d.candidates[1].content and d.candidates[1].content.parts then
-                    reply = d.candidates[1].content.parts[1].text
-                end
+                if decOk and d and d.candidates and d.candidates[1] and d.candidates[1].content and d.candidates[1].content.parts then reply = d.candidates[1].content.parts[1].text end
             end
         end
 
         local trimmed = reply and tostring(reply):gsub("^%s+", ""):sub(1, 420) or nil
         Stats.lastAIAdvice = trimmed or localAdvice
-        onDone(trimmed or (localAdvice .. " (تعذر الوصول للشبكة - رد محلي)"))
+        onDone(trimmed or (localAdvice .. " (تعذر الوصول للشبكة)"))
     end)
 end
 
@@ -762,7 +848,7 @@ local function buildMainHub()
     StatusLabel = Instance.new("TextLabel"); StatusLabel.Size = UDim2.new(1, -16, 0, 24); StatusLabel.Position = UDim2.new(0, 8, 0, 45); StatusLabel.BackgroundTransparency = 1
     StatusLabel.Text = "الحالة: جاهز (الإعدادات محمّلة)"; StatusLabel.TextColor3 = Color3.fromRGB(216, 180, 254); StatusLabel.Font = Enum.Font.GothamMedium; StatusLabel.TextSize = 11.5; StatusLabel.Parent = Frame
 
-    local TabBar = Instance.new("ScrollingFrame"); TabBar.Size = UDim2.new(1, -12, 0, 34); TabBar.Position = UDim2.new(0, 6, 0, 70); TabBar.BackgroundTransparency = 1; TabBar.ScrollBarThickness = 2; TabBar.CanvasSize = UDim2.new(0, 520, 0, 0); TabBar.AutomaticCanvasSize = Enum.AutomaticSize.X; TabBar.Parent = Frame
+    local TabBar = Instance.new("ScrollingFrame"); TabBar.Size = UDim2.new(1, -12, 0, 34); TabBar.Position = UDim2.new(0, 6, 0, 70); TabBar.BackgroundTransparency = 1; TabBar.ScrollBarThickness = 2; TabBar.CanvasSize = UDim2.new(0, 610, 0, 0); TabBar.AutomaticCanvasSize = Enum.AutomaticSize.X; TabBar.Parent = Frame
     local tabLayout = Instance.new("UIListLayout", TabBar); tabLayout.FillDirection = Enum.FillDirection.Horizontal; tabLayout.Padding = UDim.new(0, 6)
 
     local Body = Instance.new("Frame"); Body.Size = UDim2.new(1, -12, 1, -112); Body.Position = UDim2.new(0, 6, 0, 108); Body.BackgroundTransparency = 1; Body.Parent = Frame
@@ -801,7 +887,7 @@ local function buildMainHub()
     end
 
     local function makeTab(name, label)
-        local tb = Instance.new("TextButton"); tb.Size = UDim2.new(0, 80, 1, -2); tb.BackgroundColor3 = Color3.fromRGB(24, 20, 34); tb.Text = label; tb.Font = Enum.Font.GothamBold; tb.TextSize = 11; tb.Parent = TabBar
+        local tb = Instance.new("TextButton"); tb.Size = UDim2.new(0, 82, 1, -2); tb.BackgroundColor3 = Color3.fromRGB(24, 20, 34); tb.Text = label; tb.Font = Enum.Font.GothamBold; tb.TextSize = 11; tb.Parent = TabBar
         Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 8); tabButtons[name] = tb
         tb.MouseButton1Click:Connect(function() switchTab(name) end)
     end
@@ -845,12 +931,55 @@ local function buildMainHub()
         input.FocusLost:Connect(function() refresh(tonumber(input.Text:match("%d+%.?%d*")) or getVal()) end)
     end
 
-    makeTab("main", "الرئيسية"); makeTab("combat", "Aim/Car"); makeTab("esp", "ESP"); makeTab("servers", "السيرفرات"); makeTab("ai", "AI"); makeTab("premium", "Premium")
-    local pMain, pCombat, pESP, pServers, pAI, pPremium = createPage("main"), createPage("combat"), createPage("esp"), createPage("servers"), createPage("ai"), createPage("premium")
+    makeTab("main", "الرئيسية")
+    makeTab("events", "الإيفنتات")
+    makeTab("combat", "Aim/Car")
+    makeTab("esp", "ESP")
+    makeTab("servers", "السيرفرات")
+    makeTab("ai", "AI")
+    makeTab("premium", "Premium")
+
+    local pMain = createPage("main")
+    local pEvents = createPage("events")
+    local pCombat = createPage("combat")
+    local pESP = createPage("esp")
+    local pServers = createPage("servers")
+    local pAI = createPage("ai")
+    local pPremium = createPage("premium")
 
     local espEnabled, autoWashEnabled, autoBankEnabled, undergroundEnabled = false, CONFIG.AutoWashOnArrive, false, false
     local anchorCFrame = nil
     local lastWashTriggerClock = 0
+
+    local function collectAllPresentsOnce()
+        if not acquireLock("presents") then
+            StatusLabel.Text = "الحالة: مشغول بعملية أخرى"
+            return
+        end
+        local items = scanPresents(CONFIG.PresentSearchRadius)
+        if #items == 0 then
+            forceReleaseAllInputs()
+            StatusLabel.Text = "الحالة: لا توجد برنتس ظاهرة حالياً"
+            updateDiag("0 برنتس")
+            return
+        end
+
+        StatusLabel.Text = string.format("الحالة: يجمع %d برنتس...", #items)
+        local count = 0
+        for _, entry in ipairs(items) do
+            if interactWithPresent(entry) then
+                count += 1
+                Stats.presentsCollected += 1
+                updatePresentStatus()
+                updateDiag("جمع برنت")
+            end
+            jitterWait(0.18)
+        end
+
+        forceReleaseAllInputs()
+        StatusLabel.Text = string.format("الحالة: تم تجميع %d برنتس ✅", count)
+        updateDiag()
+    end
 
     local function runAutoBank(force)
         if force then forceReleaseAllInputs() end
@@ -901,9 +1030,7 @@ local function buildMainHub()
         StatusLabel.Text = string.format("الحالة: ضغط غسيل (%.1fs)...", CONFIG.HoldDuration)
         updateDiag("غسيل نشط")
 
-        local ok = pcall(function()
-            holdWashButton(CONFIG.HoldDuration)
-        end)
+        local ok = pcall(function() holdWashButton(CONFIG.HoldDuration) end)
 
         ActionLock.lastWashEnd = os.clock()
         forceReleaseAllInputs()
@@ -937,6 +1064,26 @@ local function buildMainHub()
     if LocalPlayer.Character then task.spawn(hookCharacter, LocalPlayer.Character) end
     LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(hookCharacter, c) end)
 
+    -- تبويب الإيفنتات (برنتس)
+    PresentStatusRef = Instance.new("TextLabel")
+    PresentStatusRef.Size = UDim2.new(0.96, 0, 0, 38)
+    PresentStatusRef.BackgroundColor3 = Color3.fromRGB(22, 16, 36)
+    PresentStatusRef.TextColor3 = Color3.fromRGB(255, 215, 0)
+    PresentStatusRef.Font = Enum.Font.GothamBold
+    PresentStatusRef.TextSize = 11.5
+    PresentStatusRef.Parent = pEvents
+    Instance.new("UICorner", PresentStatusRef).CornerRadius = UDim.new(0, 10)
+    updatePresentStatus()
+
+    addActionBtn(pEvents, "🎁 تجميع البرنتس الآن", function() task.spawn(collectAllPresentsOnce) end)
+    addToggle(pEvents, "تجميع تلقائي للبرنتس", CONFIG.AutoCollectPresents, function(v) CONFIG.AutoCollectPresents = v end)
+    addToggle(pEvents, "ESP البرنتس (هدايا)", CONFIG.PresentESP, function(v) CONFIG.PresentESP = v end)
+    addActionBtn(pEvents, "🔍 فحص عدد البرنتس", function()
+        local n = #scanPresents(CONFIG.PresentSearchRadius)
+        StatusLabel.Text = string.format("الحالة: تم رصد %d برنتس", n)
+    end)
+
+    -- تبويب الرئيسية
     addToggle(pMain, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
     addActionBtn(pMain, "⚡ ضغط الغسيل الآن", function() task.spawn(runWashCycle) end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", autoWashEnabled, function(v) autoWashEnabled = v; CONFIG.AutoWashOnArrive = v end)
@@ -969,6 +1116,7 @@ local function buildMainHub()
     addStepper(pCombat, "حجم FOV: ", 20, 40, 360, function() return CONFIG.AimFOV end, function(v) CONFIG.AimFOV = v end, "%.0f")
 
     addToggle(pESP, "تفعيل ESP القوي", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
+    addToggle(pESP, "ESP البرنتس (هدايا)", CONFIG.PresentESP, function(v) CONFIG.PresentESP = v end)
     addToggle(pESP, "ESP اللاعبين (Highlight)", CONFIG.PlayerESP, function(v) CONFIG.PlayerESP = v end)
     addToggle(pESP, "ESP السيارات", CONFIG.CarESP, function(v) CONFIG.CarESP = v end)
     addToggle(pESP, "خطوط التتبع (Tracers)", CONFIG.TracersEnabled, function(v) CONFIG.TracersEnabled = v end)
@@ -1001,127 +1149,33 @@ local function buildMainHub()
     addActionBtn(pServers, "🔒 سيرفر خاص / فردي (بدون كود)", function() if not pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end) then hopToServer(true) end end)
     addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function() hopToServer(false) end)
 
-    -- تبويب AI + دردشة مباشرة + API Key
-    local chatScroll = Instance.new("ScrollingFrame")
-    chatScroll.Size = UDim2.new(0.96, 0, 0, 128)
-    chatScroll.BackgroundColor3 = Color3.fromRGB(16, 13, 25)
-    chatScroll.ScrollBarThickness = 3
-    chatScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    chatScroll.Parent = pAI
-    Instance.new("UICorner", chatScroll).CornerRadius = UDim.new(0, 10)
-    local cStroke = Instance.new("UIStroke", chatScroll); cStroke.Color = Color3.fromRGB(120, 60, 200); cStroke.Thickness = 1
-
-    local chatLogLbl = Instance.new("TextLabel")
-    chatLogLbl.Size = UDim2.new(1, -12, 0, 0)
-    chatLogLbl.Position = UDim2.new(0, 6, 0, 6)
-    chatLogLbl.BackgroundTransparency = 1
-    chatLogLbl.TextColor3 = Color3.fromRGB(238, 226, 255)
-    chatLogLbl.TextWrapped = true
-    chatLogLbl.TextXAlignment = Enum.TextXAlignment.Right
-    chatLogLbl.TextYAlignment = Enum.TextYAlignment.Top
-    chatLogLbl.AutomaticSize = Enum.AutomaticSize.Y
-    chatLogLbl.Font = Enum.Font.GothamMedium
-    chatLogLbl.TextSize = 11
-    chatLogLbl.Parent = chatScroll
-
-    local function renderChatLog()
-        chatLogLbl.Text = table.concat(AIChatMessages, "\n\n")
-        task.defer(function()
-            chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y))
-        end)
-    end
+    -- تبويب AI + دردشة مباشرة
+    local chatScroll = Instance.new("ScrollingFrame"); chatScroll.Size = UDim2.new(0.96, 0, 0, 128); chatScroll.BackgroundColor3 = Color3.fromRGB(16, 13, 25); chatScroll.ScrollBarThickness = 3; chatScroll.CanvasSize = UDim2.new(0, 0, 0, 0); chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y; chatScroll.Parent = pAI; Instance.new("UICorner", chatScroll).CornerRadius = UDim.new(0, 10)
+    local chatLogLbl = Instance.new("TextLabel"); chatLogLbl.Size = UDim2.new(1, -12, 0, 0); chatLogLbl.Position = UDim2.new(0, 6, 0, 6); chatLogLbl.BackgroundTransparency = 1; chatLogLbl.TextColor3 = Color3.fromRGB(238, 226, 255); chatLogLbl.TextWrapped = true; chatLogLbl.TextXAlignment = Enum.TextXAlignment.Right; chatLogLbl.TextYAlignment = Enum.TextYAlignment.Top; chatLogLbl.AutomaticSize = Enum.AutomaticSize.Y; chatLogLbl.Font = Enum.Font.GothamMedium; chatLogLbl.TextSize = 11; chatLogLbl.Parent = chatScroll
+    local function renderChatLog() chatLogLbl.Text = table.concat(AIChatMessages, "\n\n"); task.defer(function() chatScroll.CanvasPosition = Vector2.new(0, math.max(0, chatScroll.AbsoluteCanvasSize.Y)) end) end
     renderChatLog()
 
-    local chatInput = Instance.new("TextBox")
-    chatInput.Size = UDim2.new(0.96, 0, 0, 36)
-    chatInput.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
-    chatInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-    chatInput.PlaceholderText = "اكتب رسالتك للـ AI هنا..."
-    chatInput.Text = ""
-    chatInput.Font = Enum.Font.GothamMedium
-    chatInput.TextSize = 11.5
-    chatInput.ClearTextOnFocus = false
-    chatInput.Parent = pAI
-    Instance.new("UICorner", chatInput).CornerRadius = UDim.new(0, 10)
+    local chatInput = Instance.new("TextBox"); chatInput.Size = UDim2.new(0.96, 0, 0, 36); chatInput.BackgroundColor3 = Color3.fromRGB(14, 12, 22); chatInput.TextColor3 = Color3.fromRGB(255, 255, 255); chatInput.PlaceholderText = "اكتب رسالتك للـ AI هنا..."; chatInput.Text = ""; chatInput.Font = Enum.Font.GothamMedium; chatInput.TextSize = 11.5; chatInput.ClearTextOnFocus = false; chatInput.Parent = pAI; Instance.new("UICorner", chatInput).CornerRadius = UDim.new(0, 10)
 
     local sendingChat = false
     local function sendMessageToAI(msg)
         local text = tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if text == "" or sendingChat then return end
         sendingChat = true
-        table.insert(AIChatMessages, "أنت: " .. text)
-        table.insert(AIChatMessages, "AI: جاري التفكير...")
-        renderChatLog()
-        chatInput.Text = ""
-        updateDiag("AI يرد...")
-
+        table.insert(AIChatMessages, "أنت: " .. text); table.insert(AIChatMessages, "AI: جاري التفكير..."); renderChatLog(); chatInput.Text = ""
         local pendingIdx = #AIChatMessages
         askAIAdvisor(text, function(reply)
             AIChatMessages[pendingIdx] = "AI: " .. reply
-            if #AIChatMessages > 24 then
-                table.remove(AIChatMessages, 1)
-            end
-            renderChatLog()
-            sendingChat = false
-            updateDiag("AI جاهز")
+            if #AIChatMessages > 24 then table.remove(AIChatMessages, 1) end
+            renderChatLog(); sendingChat = false; updateDiag("AI جاهز")
         end)
     end
-
     addActionBtn(pAI, "💬 إرسال للـ AI", function() sendMessageToAI(chatInput.Text) end)
 
-    local quickRow = Instance.new("Frame")
-    quickRow.Size = UDim2.new(0.96, 0, 0, 32)
-    quickRow.BackgroundTransparency = 1
-    quickRow.Parent = pAI
-    local qLayout = Instance.new("UIListLayout", quickRow)
-    qLayout.FillDirection = Enum.FillDirection.Horizontal
-    qLayout.Padding = UDim.new(0, 6)
-
-    local function makeQuickBtn(label, prompt)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0.49, 0, 1, 0)
-        b.BackgroundColor3 = Color3.fromRGB(32, 20, 52)
-        b.Text = label
-        b.TextColor3 = Color3.fromRGB(216, 180, 254)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 10.5
-        b.Parent = quickRow
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-        b.MouseButton1Click:Connect(function() sendMessageToAI(prompt) end)
-    end
-    makeQuickBtn("📊 حالة البنك", "قيّم وضعي في البنك والفلوس الآن")
-    makeQuickBtn("⏱️ مدة الغسيل", "هل مدة الضغط الحالية مناسبة؟")
-
-    local keyBox = Instance.new("TextBox"); keyBox.Size = UDim2.new(0.96, 0, 0, 36); keyBox.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
-    keyBox.TextColor3 = Color3.fromRGB(255, 215, 0); keyBox.PlaceholderText = "الصق API Key هنا (Gemini / OpenAI)"; keyBox.Text = CONFIG.AIApiKey
-    keyBox.Font = Enum.Font.GothamMedium; keyBox.TextSize = 11; keyBox.ClearTextOnFocus = false; keyBox.Parent = pAI
-    Instance.new("UICorner", keyBox).CornerRadius = UDim.new(0, 10)
-
-    local modelBox = Instance.new("TextBox"); modelBox.Size = UDim2.new(0.96, 0, 0, 34); modelBox.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
-    modelBox.TextColor3 = Color3.fromRGB(216, 180, 254); modelBox.PlaceholderText = "اسم الموديل (مثلاً gemini-2.5-flash)"; modelBox.Text = CONFIG.AIModel
-    modelBox.Font = Enum.Font.GothamMedium; modelBox.TextSize = 10.5; modelBox.ClearTextOnFocus = false; modelBox.Parent = pAI
-    Instance.new("UICorner", modelBox).CornerRadius = UDim.new(0, 10)
-
-    addActionBtn(pAI, "🔑 حفظ API Key والموديل", function()
-        CONFIG.AIApiKey = keyBox.Text:gsub("%s+", "")
-        local m = modelBox.Text:gsub("%s+", "")
-        if m ~= "" then CONFIG.AIModel = m end
-        saveConfig()
-        updateDiag()
-        StatusLabel.Text = "الحالة: تم حفظ إعدادات AI ✅"
-    end)
-    addToggle(pAI, "مزود OpenAI (بدل Gemini)", CONFIG.AIProvider == "openai", function(v)
-        CONFIG.AIProvider = v and "openai" or "gemini"
-        CONFIG.AIModel = v and "gpt-4o-mini" or "gemini-2.5-flash"
-        modelBox.Text = CONFIG.AIModel
-        updateDiag()
-    end)
-    addToggle(pAI, "ضبط مدة الغسيل تلقائياً بالـ AI", CONFIG.AIAutoTuneHold, function(v) CONFIG.AIAutoTuneHold = v end)
-    addActionBtn(pAI, "🗑️ مسح الشات", function()
-        AIChatMessages = { "AI: تم مسح المحادثة." }
-        renderChatLog()
-    end)
+    local keyBox = Instance.new("TextBox"); keyBox.Size = UDim2.new(0.96, 0, 0, 36); keyBox.BackgroundColor3 = Color3.fromRGB(16, 14, 24); keyBox.TextColor3 = Color3.fromRGB(255, 215, 0); keyBox.PlaceholderText = "الصق API Key هنا"; keyBox.Text = CONFIG.AIApiKey; keyBox.Font = Enum.Font.GothamMedium; keyBox.TextSize = 11; keyBox.ClearTextOnFocus = false; keyBox.Parent = pAI; Instance.new("UICorner", keyBox).CornerRadius = UDim.new(0, 10)
+    addActionBtn(pAI, "🔑 حفظ API Key", function() CONFIG.AIApiKey = keyBox.Text:gsub("%s+", ""); saveConfig(); updateDiag(); StatusLabel.Text = "الحالة: تم حفظ API Key ✅" end)
+    addToggle(pAI, "مزود OpenAI (بدل Gemini)", CONFIG.AIProvider == "openai", function(v) CONFIG.AIProvider = v and "openai" or "gemini"; CONFIG.AIModel = v and "gpt-4o-mini" or "gemini-2.5-flash"; updateDiag() end)
+    addActionBtn(pAI, "🗑️ مسح الشات", function() AIChatMessages = { "AI: تم مسح المحادثة." }; renderChatLog() end)
 
     addToggle(pPremium, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
     addToggle(pPremium, "العودة لنفس المكان بعد الموت", CONFIG.ReturnOnDeath, function(v) CONFIG.ReturnOnDeath = v end)
@@ -1145,9 +1199,38 @@ local function buildMainHub()
     end)
 
     task.spawn(function()
-        while task.wait(0.35) do
+        while true do
+            task.wait(CONFIG.PresentCollectInterval)
+            if CONFIG.AutoCollectPresents and ActionLock.owner == nil then
+                task.spawn(collectAllPresentsOnce)
+            end
+        end
+    end)
+
+    task.spawn(function()
+        while task.wait(0.45) do
             local hrp = getHRP(); if not hrp then continue end
             local activeTags, activeHL = {}, {}; local nearestCarDist = math.huge
+
+            if (espEnabled or CONFIG.PresentESP) and CONFIG.PresentESP then
+                local presents = scanPresents(CONFIG.PresentSearchRadius)
+                for _, entry in ipairs(presents) do
+                    local key = tostring(entry.part:GetDebugId())
+                    local tagKey = "PrsTag_" .. key; activeTags[tagKey] = true
+                    local bb = TagFolder:FindFirstChild(tagKey)
+                    if not bb then
+                        bb = Instance.new("BillboardGui"); bb.Name = tagKey; bb.Adornee = entry.part; bb.Size = UDim2.new(0, 175, 0, 34); bb.StudsOffset = Vector3.new(0, 3.8, 0); bb.AlwaysOnTop = true; bb.Parent = TagFolder
+                        local lbl = Instance.new("TextLabel"); lbl.Name = "Lbl"; lbl.Size = UDim2.new(1, 0, 1, 0); lbl.BackgroundColor3 = Color3.fromRGB(16, 32, 24); lbl.BackgroundTransparency = 0.2; lbl.TextColor3 = Color3.fromRGB(120, 255, 190); lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 11.5; lbl.Parent = bb; Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+                    end
+                    local lbl = bb:FindFirstChild("Lbl"); if lbl then lbl.Text = string.format("🎁 %s | %dm", entry.obj.Name, math.floor(entry.dist)) end
+
+                    local hlKey = "PrsHL_" .. key; activeHL[hlKey] = true
+                    if not HighlightFolder:FindFirstChild(hlKey) then
+                        local hl = Instance.new("Highlight"); hl.Name = hlKey; hl.Adornee = entry.obj; hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.FillColor = Color3.fromRGB(34, 197, 94); hl.OutlineColor = Color3.fromRGB(255, 215, 0); hl.FillTransparency = 0.5; hl.Parent = HighlightFolder
+                    end
+                end
+            end
+
             if espEnabled and CONFIG.CarESP then
                 for _, obj in ipairs(Workspace:GetDescendants()) do
                     if looksLikeCar(obj) then
@@ -1167,6 +1250,7 @@ local function buildMainHub()
                     end
                 end
             end
+
             if espEnabled and CONFIG.PlayerESP then
                 for _, plr in ipairs(Players:GetPlayers()) do
                     if plr ~= LocalPlayer and plr.Character then
@@ -1183,8 +1267,16 @@ local function buildMainHub()
                     end
                 end
             end
-            for _, tag in ipairs(TagFolder:GetChildren()) do if not espEnabled or not activeTags[tag.Name] then tag:Destroy() end end
-            for _, hl in ipairs(HighlightFolder:GetChildren()) do if not espEnabled or not activeHL[hl.Name] then hl:Destroy() end end
+
+            for _, tag in ipairs(TagFolder:GetChildren()) do
+                local isPrs = tag.Name:sub(1, 7) == "PrsTag_"
+                if (isPrs and not CONFIG.PresentESP) or (not isPrs and not espEnabled) or not activeTags[tag.Name] then tag:Destroy() end
+            end
+            for _, hl in ipairs(HighlightFolder:GetChildren()) do
+                local isPrs = hl.Name:sub(1, 6) == "PrsHL_"
+                if (isPrs and not CONFIG.PresentESP) or (not isPrs and not espEnabled) or not activeHL[hl.Name] then hl:Destroy() end
+            end
+
             if autoWashEnabled
                 and nearestCarDist <= CONFIG.WashTriggerRadius
                 and ActionLock.owner == nil
@@ -1233,7 +1325,7 @@ local function buildMainHub()
             local ragdollAttr = char:GetAttribute("Knocked") or char:GetAttribute("Downed") or char:GetAttribute("Ragdolled")
             if hum.Health <= CONFIG.AntiFinishHealthThreshold or ragdollAttr then hrp.AssemblyLinearVelocity = Vector3.zero; hrp.CFrame = hrp.CFrame + Vector3.new(0, CONFIG.AntiFinishLiftHeight, 0) end
         end
-        if undergroundEnabled and ActionLock.owner ~= "bank" then
+        if undergroundEnabled and ActionLock.owner ~= "bank" and ActionLock.owner ~= "presents" then
             if not anchorCFrame then anchorCFrame = hrp.CFrame end
             setCharacterNoclip(true); hrp.AssemblyLinearVelocity = Vector3.zero; hrp.CFrame = anchorCFrame - Vector3.new(0, CONFIG.UndergroundDepth, 0)
         end
