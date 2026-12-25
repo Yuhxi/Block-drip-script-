@@ -1,7 +1,7 @@
 -- ==========================================================
 -- Car Detector ESP + Auto Wash + Auto Bank + Underground
 -- Developed by: A_1g | Executor: Delta (Mobile)
--- Fixed: Anti-Freeze Scan + Reliable Hold + Save/Teleport
+-- Added: Omega Crate Rare Cars + Historical Luck + Save/Teleport
 -- ==========================================================
 
 local Players = game:GetService("Players")
@@ -36,6 +36,20 @@ local CONFIG = {
 
     -- حفظ المكان
     SavedCFrame = nil,
+
+    -- بكج أوميغا والحظ التاريخي
+    OmegaPityCount = 0,
+    OmegaTotalPulls = 0,
+    OmegaRarePulls = 0,
+    OmegaLastPull = "لا يوجد",
+    OmegaHistoricalBoost = 0.0,
+    OmegaPool = {
+        { name = "Omega Phantom GT", rarity = "تاريخي (Mythic)", baseChance = 0.03 },
+        { name = "Omega Eclipse V12", rarity = "نادر جداً (Ultra Rare)", baseChance = 0.08 },
+        { name = "Omega Apex Cyber", rarity = "نادر (Rare)", baseChance = 0.18 },
+        { name = "Omega Drift Spec", rarity = "نادر (Rare)", baseChance = 0.24 },
+        { name = "Omega Street R", rarity = "عادي (Common)", baseChance = 0.47 },
+    },
 }
 
 local CONFIG_FILE = "A_1g_CarWash_Config.json"
@@ -62,6 +76,11 @@ local function serializeConfig()
         BankRemotePath = CONFIG.BankRemotePath,
         UndergroundDepth = CONFIG.UndergroundDepth,
         SavedCFrame = cframeToTable(CONFIG.SavedCFrame),
+        OmegaPityCount = CONFIG.OmegaPityCount,
+        OmegaTotalPulls = CONFIG.OmegaTotalPulls,
+        OmegaRarePulls = CONFIG.OmegaRarePulls,
+        OmegaLastPull = CONFIG.OmegaLastPull,
+        OmegaHistoricalBoost = CONFIG.OmegaHistoricalBoost,
     }
 end
 
@@ -85,6 +104,13 @@ local function applyConfigData(data)
     end
     local savedCF = tableToCFrame(data.SavedCFrame)
     if savedCF then CONFIG.SavedCFrame = savedCF end
+    if type(data.OmegaPityCount) == "number" then CONFIG.OmegaPityCount = math.max(0, math.floor(data.OmegaPityCount)) end
+    if type(data.OmegaTotalPulls) == "number" then CONFIG.OmegaTotalPulls = math.max(0, math.floor(data.OmegaTotalPulls)) end
+    if type(data.OmegaRarePulls) == "number" then CONFIG.OmegaRarePulls = math.max(0, math.floor(data.OmegaRarePulls)) end
+    if type(data.OmegaLastPull) == "string" then CONFIG.OmegaLastPull = data.OmegaLastPull end
+    if type(data.OmegaHistoricalBoost) == "number" then
+        CONFIG.OmegaHistoricalBoost = math.clamp(data.OmegaHistoricalBoost, 0, 0.45)
+    end
     return true
 end
 
@@ -140,8 +166,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = CoreGui
 
 local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 308, 0, 524)
-Frame.Position = UDim2.new(0.04, 0, 0.10, 0)
+Frame.Size = UDim2.new(0, 314, 0, 628)
+Frame.Position = UDim2.new(0.04, 0, 0.06, 0)
 Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
 Frame.BorderSizePixel = 0
 Frame.Active = true
@@ -156,9 +182,9 @@ stroke.Thickness = 1.8
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, 0, 0, 44)
 Title.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
-Title.Text = "⚡ A_1g | CAR ESP + BANK + DEPTH ⚡"
+Title.Text = "⚡ A_1g | OMEGA CRATE + WASH HUB ⚡"
 Title.TextColor3 = Color3.fromRGB(255, 215, 0)
-Title.TextSize = 13
+Title.TextSize = 12.5
 Title.Font = Enum.Font.GothamBold
 Title.Parent = Frame
 Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 14)
@@ -175,12 +201,12 @@ Status.Parent = Frame
 
 local function makeBtn(text, yPos, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0.9, 0, 0, 40)
+    b.Size = UDim2.new(0.9, 0, 0, 38)
     b.Position = UDim2.new(0.05, 0, 0, yPos)
     b.BackgroundColor3 = Color3.fromRGB(24, 20, 34)
     b.Text = text
     b.TextColor3 = Color3.fromRGB(248, 245, 255)
-    b.TextSize = 12.5
+    b.TextSize = 12
     b.Font = Enum.Font.GothamSemibold
     b.Parent = Frame
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
@@ -200,12 +226,12 @@ end
 
 local function makeActionBtn(text, xScale, wScale, yPos, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(wScale, 0, 0, 38)
+    b.Size = UDim2.new(wScale, 0, 0, 36)
     b.Position = UDim2.new(xScale, 0, 0, yPos)
     b.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
     b.Text = text
     b.TextColor3 = Color3.fromRGB(255, 215, 0)
-    b.TextSize = 12
+    b.TextSize = 11.5
     b.Font = Enum.Font.GothamBold
     b.Parent = Frame
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
@@ -345,11 +371,9 @@ local function triggerWashAction()
         local x = vp.X * CONFIG.WashButtonPos.X
         local y = vp.Y * CONFIG.WashButtonPos.Y
 
-        -- فك أي ضغط قديم قبل البدء
         sendWashInput(x, y, false)
         task.wait(0.05)
 
-        -- تفعيل سريع لأقرب Prompt/ClickDetector للتنظيف فقط
         local hrp = getHRP()
         if hrp then
             for _, obj in ipairs(Workspace:GetDescendants()) do
@@ -423,38 +447,89 @@ local function triggerBankTransfer()
     end)
 end
 
+-- حساب الحظ التاريخي وسحب سيارة من بكج أوميغا
+local function getEffectiveRareBoost()
+    local pityBonus = math.min(CONFIG.OmegaPityCount * 0.035, 0.35)
+    return math.clamp(CONFIG.OmegaHistoricalBoost + pityBonus, 0, 0.65)
+end
+
+local function rollOmegaCrate()
+    CONFIG.OmegaTotalPulls += 1
+    local boost = getEffectiveRareBoost()
+    local pityGuarantee = CONFIG.OmegaPityCount >= 12
+
+    local weighted = {}
+    local totalW = 0
+    for _, item in ipairs(CONFIG.OmegaPool) do
+        local isRare = item.rarity:find("تاريخي") or item.rarity:find("نادر")
+        local w = item.baseChance
+        if isRare then
+            w = w + (boost * (item.rarity:find("تاريخي") and 0.35 or 0.65))
+        else
+            w = math.max(0.05, w - boost)
+        end
+        if pityGuarantee and not isRare then
+            w = 0
+        end
+        totalW += w
+        table.insert(weighted, { item = item, weight = w })
+    end
+
+    local roll = math.random() * math.max(totalW, 0.0001)
+    local acc = 0
+    local picked = weighted[#weighted].item
+    for _, entry in ipairs(weighted) do
+        acc += entry.weight
+        if roll <= acc then
+            picked = entry.item
+            break
+        end
+    end
+
+    local isRarePicked = picked.rarity:find("تاريخي") or picked.rarity:find("نادر")
+    if isRarePicked then
+        CONFIG.OmegaRarePulls += 1
+        CONFIG.OmegaPityCount = 0
+        CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.015, 0, 0.45)
+    else
+        CONFIG.OmegaPityCount += 1
+        CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.025, 0, 0.45)
+    end
+
+    CONFIG.OmegaLastPull = string.format("%s [%s]", picked.name, picked.rarity)
+    saveConfig()
+    return picked, boost, pityGuarantee
+end
+
 -- أزرار التحكم الأساسية
-makeBtn("كشف السيارات + الاسم: متوقف", 78, function(state, btn)
+makeBtn("كشف السيارات + الاسم: متوقف", 76, function(state, btn)
     espEnabled = state
     btn.Text = state and "كشف السيارات + الاسم: شغال ✅" or "كشف السيارات + الاسم: متوقف"
     if not state then clearTags() end
 end)
 
-makeBtn("تنظيف تلقائي عند وصول السيارة: متوقف", 124, function(state, btn)
+makeBtn("تنظيف تلقائي عند وصول السيارة: متوقف", 118, function(state, btn)
     autoWashEnabled = state
     btn.Text = state and "تنظيف تلقائي عند وصول السيارة: شغال ✅" or "تنظيف تلقائي عند وصول السيارة: متوقف"
 end)
 
-makeBtn("تحويل تلقائي إلى البنك: متوقف", 170, function(state, btn)
+makeBtn("تحويل تلقائي إلى البنك: متوقف", 160, function(state, btn)
     autoBankEnabled = state
     btn.Text = state and "تحويل تلقائي إلى البنك: شغال ✅" or "تحويل تلقائي إلى البنك: متوقف"
 end)
 
 -- قسم اختيار مدة الضغط (HoldDuration)
 local HoldPanel = Instance.new("Frame")
-HoldPanel.Size = UDim2.new(0.9, 0, 0, 48)
-HoldPanel.Position = UDim2.new(0.05, 0, 0, 216)
+HoldPanel.Size = UDim2.new(0.9, 0, 0, 44)
+HoldPanel.Position = UDim2.new(0.05, 0, 0, 202)
 HoldPanel.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
 HoldPanel.BorderSizePixel = 0
 HoldPanel.Parent = Frame
 Instance.new("UICorner", HoldPanel).CornerRadius = UDim.new(0, 10)
-local holdStroke = Instance.new("UIStroke", HoldPanel)
-holdStroke.Color = Color3.fromRGB(120, 60, 200)
-holdStroke.Thickness = 1
 
 local holdMinus = Instance.new("TextButton")
-holdMinus.Size = UDim2.new(0, 48, 0, 36)
-holdMinus.Position = UDim2.new(0.03, 0, 0, 6)
+holdMinus.Size = UDim2.new(0, 48, 0, 34)
+holdMinus.Position = UDim2.new(0.03, 0, 0, 5)
 holdMinus.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
 holdMinus.Text = "-0.5"
 holdMinus.TextColor3 = Color3.fromRGB(255, 215, 0)
@@ -464,8 +539,8 @@ holdMinus.Parent = HoldPanel
 Instance.new("UICorner", holdMinus).CornerRadius = UDim.new(0, 8)
 
 local holdInput = Instance.new("TextBox")
-holdInput.Size = UDim2.new(0, 146, 0, 36)
-holdInput.Position = UDim2.new(0.24, 0, 0, 6)
+holdInput.Size = UDim2.new(0, 148, 0, 34)
+holdInput.Position = UDim2.new(0.24, 0, 0, 5)
 holdInput.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
 holdInput.Text = string.format("مدة الضغط: %.1fs", CONFIG.HoldDuration)
 holdInput.TextColor3 = Color3.fromRGB(216, 180, 254)
@@ -476,8 +551,8 @@ holdInput.Parent = HoldPanel
 Instance.new("UICorner", holdInput).CornerRadius = UDim.new(0, 8)
 
 local holdPlus = Instance.new("TextButton")
-holdPlus.Size = UDim2.new(0, 48, 0, 36)
-holdPlus.Position = UDim2.new(1, -56, 0, 6)
+holdPlus.Size = UDim2.new(0, 48, 0, 34)
+holdPlus.Position = UDim2.new(1, -55, 0, 5)
 holdPlus.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
 holdPlus.Text = "+0.5"
 holdPlus.TextColor3 = Color3.fromRGB(255, 215, 0)
@@ -493,52 +568,37 @@ local function setHoldDuration(val)
     holdInput.Text = string.format("مدة الضغط: %.1fs", clamped)
 end
 
-holdMinus.MouseButton1Click:Connect(function()
-    setHoldDuration(CONFIG.HoldDuration - 0.5)
-    saveConfig()
-end)
-
-holdPlus.MouseButton1Click:Connect(function()
-    setHoldDuration(CONFIG.HoldDuration + 0.5)
-    saveConfig()
-end)
-
+holdMinus.MouseButton1Click:Connect(function() setHoldDuration(CONFIG.HoldDuration - 0.5); saveConfig() end)
+holdPlus.MouseButton1Click:Connect(function() setHoldDuration(CONFIG.HoldDuration + 0.5); saveConfig() end)
 holdInput.FocusLost:Connect(function()
     local num = tonumber(holdInput.Text:match("%d+%.?%d*"))
-    if num then
-        setHoldDuration(num)
-    else
-        setHoldDuration(CONFIG.HoldDuration)
-    end
+    setHoldDuration(num or CONFIG.HoldDuration)
     saveConfig()
 end)
 
 -- قسم النزول تحت الأرض وتحديد العمق
 local DepthPanel = Instance.new("Frame")
-DepthPanel.Size = UDim2.new(0.9, 0, 0, 96)
-DepthPanel.Position = UDim2.new(0.05, 0, 0, 272)
+DepthPanel.Size = UDim2.new(0.9, 0, 0, 90)
+DepthPanel.Position = UDim2.new(0.05, 0, 0, 252)
 DepthPanel.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
 DepthPanel.BorderSizePixel = 0
 DepthPanel.Parent = Frame
 Instance.new("UICorner", DepthPanel).CornerRadius = UDim.new(0, 10)
-local depthStroke = Instance.new("UIStroke", DepthPanel)
-depthStroke.Color = Color3.fromRGB(120, 60, 200)
-depthStroke.Thickness = 1
 
 local undergroundBtn = Instance.new("TextButton")
-undergroundBtn.Size = UDim2.new(0.94, 0, 0, 38)
-undergroundBtn.Position = UDim2.new(0.03, 0, 0, 6)
+undergroundBtn.Size = UDim2.new(0.94, 0, 0, 36)
+undergroundBtn.Position = UDim2.new(0.03, 0, 0, 5)
 undergroundBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
 undergroundBtn.Text = "النزول تحت الأرض: متوقف"
 undergroundBtn.TextColor3 = Color3.fromRGB(248, 245, 255)
-undergroundBtn.TextSize = 12.5
+undergroundBtn.TextSize = 12
 undergroundBtn.Font = Enum.Font.GothamSemibold
 undergroundBtn.Parent = DepthPanel
 Instance.new("UICorner", undergroundBtn).CornerRadius = UDim.new(0, 8)
 
 local minusBtn = Instance.new("TextButton")
-minusBtn.Size = UDim2.new(0, 44, 0, 36)
-minusBtn.Position = UDim2.new(0.03, 0, 0, 52)
+minusBtn.Size = UDim2.new(0, 44, 0, 34)
+minusBtn.Position = UDim2.new(0.03, 0, 0, 48)
 minusBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
 minusBtn.Text = "-2"
 minusBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
@@ -548,8 +608,8 @@ minusBtn.Parent = DepthPanel
 Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 8)
 
 local depthInput = Instance.new("TextBox")
-depthInput.Size = UDim2.new(0, 154, 0, 36)
-depthInput.Position = UDim2.new(0.23, 0, 0, 52)
+depthInput.Size = UDim2.new(0, 158, 0, 34)
+depthInput.Position = UDim2.new(0.23, 0, 0, 48)
 depthInput.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
 depthInput.Text = "العمق: " .. tostring(CONFIG.UndergroundDepth) .. " studs"
 depthInput.TextColor3 = Color3.fromRGB(216, 180, 254)
@@ -560,8 +620,8 @@ depthInput.Parent = DepthPanel
 Instance.new("UICorner", depthInput).CornerRadius = UDim.new(0, 8)
 
 local plusBtn = Instance.new("TextButton")
-plusBtn.Size = UDim2.new(0, 44, 0, 36)
-plusBtn.Position = UDim2.new(1, -56, 0, 52)
+plusBtn.Size = UDim2.new(0, 44, 0, 34)
+plusBtn.Position = UDim2.new(1, -55, 0, 48)
 plusBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
 plusBtn.Text = "+2"
 plusBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
@@ -576,34 +636,19 @@ local function setDepth(val)
     depthInput.Text = "العمق: " .. tostring(clamped) .. " studs"
 end
 
-minusBtn.MouseButton1Click:Connect(function()
-    setDepth(CONFIG.UndergroundDepth - 2)
-    saveConfig()
-end)
-
-plusBtn.MouseButton1Click:Connect(function()
-    setDepth(CONFIG.UndergroundDepth + 2)
-    saveConfig()
-end)
-
+minusBtn.MouseButton1Click:Connect(function() setDepth(CONFIG.UndergroundDepth - 2); saveConfig() end)
+plusBtn.MouseButton1Click:Connect(function() setDepth(CONFIG.UndergroundDepth + 2); saveConfig() end)
 depthInput.FocusLost:Connect(function()
     local num = tonumber(depthInput.Text:match("%d+"))
-    if num then
-        setDepth(num)
-    else
-        setDepth(CONFIG.UndergroundDepth)
-    end
+    setDepth(num or CONFIG.UndergroundDepth)
     saveConfig()
 end)
 
 undergroundBtn.MouseButton1Click:Connect(function()
     undergroundEnabled = not undergroundEnabled
     local hrp = getHRP()
-
     if undergroundEnabled then
-        if hrp then
-            anchorCFrame = hrp.CFrame
-        end
+        if hrp then anchorCFrame = hrp.CFrame end
         setCharacterNoclip(true)
         undergroundBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
         undergroundBtn.Text = "النزول تحت الأرض: شغال ✅"
@@ -622,54 +667,110 @@ undergroundBtn.MouseButton1Click:Connect(function()
 end)
 
 -- حفظ المكان والانتقال إليه
-makeActionBtn("📌 حفظ المكان", 0.05, 0.43, 378, function()
+makeActionBtn("📌 حفظ المكان", 0.05, 0.43, 350, function()
     local hrp = getHRP()
-    if not hrp then
-        Status.Text = "الحالة: الشخصية غير جاهزة"
-        return
-    end
+    if not hrp then Status.Text = "الحالة: الشخصية غير جاهزة"; return end
     CONFIG.SavedCFrame = hrp.CFrame
-    if undergroundEnabled then
-        anchorCFrame = hrp.CFrame
-    end
-    local ok = saveConfig()
-    Status.Text = ok and "الحالة: تم حفظ المكان ✅" or "الحالة: حُفظ في الذاكرة"
+    if undergroundEnabled then anchorCFrame = hrp.CFrame end
+    Status.Text = saveConfig() and "الحالة: تم حفظ المكان ✅" or "الحالة: حُفظ في الذاكرة"
 end)
 
-makeActionBtn("🚀 انتقال للمكان", 0.52, 0.43, 378, function()
+makeActionBtn("🚀 انتقال للمكان", 0.52, 0.43, 350, function()
     local hrp = getHRP()
-    if not hrp then
-        Status.Text = "الحالة: الشخصية غير جاهزة"
-        return
-    end
-    if not CONFIG.SavedCFrame then
-        Status.Text = "الحالة: احفظ المكان أولاً"
-        return
-    end
-    local target = CONFIG.SavedCFrame + Vector3.new(0, 2, 0)
+    if not hrp then Status.Text = "الحالة: الشخصية غير جاهزة"; return end
+    if not CONFIG.SavedCFrame then Status.Text = "الحالة: احفظ المكان أولاً"; return end
     hrp.AssemblyLinearVelocity = Vector3.zero
-    hrp.CFrame = target
-    if undergroundEnabled then
-        anchorCFrame = CONFIG.SavedCFrame
-    end
+    hrp.CFrame = CONFIG.SavedCFrame + Vector3.new(0, 2, 0)
+    if undergroundEnabled then anchorCFrame = CONFIG.SavedCFrame end
     Status.Text = "الحالة: تم الانتقال للمكان ✅"
 end)
 
 -- حفظ وتحميل الإعدادات
-makeActionBtn("💾 حفظ الإعدادات", 0.05, 0.43, 424, function()
-    local ok = saveConfig()
-    Status.Text = ok and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل حفظ الملف"
+makeActionBtn("💾 حفظ الإعدادات", 0.05, 0.43, 392, function()
+    Status.Text = saveConfig() and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل حفظ الملف"
 end)
 
-makeActionBtn("📂 تحميل الإعدادات", 0.52, 0.43, 424, function()
-    local ok = loadConfig()
-    if ok then
+makeActionBtn("📂 تحميل الإعدادات", 0.52, 0.43, 392, function()
+    if loadConfig() then
         setHoldDuration(CONFIG.HoldDuration)
         setDepth(CONFIG.UndergroundDepth)
         Status.Text = "الحالة: تم تحميل الإعدادات ✅"
     else
         Status.Text = "الحالة: لا يوجد حفظ سابق"
     end
+end)
+
+-- قسم بكج أوميغا + الحظ التاريخي
+local OmegaPanel = Instance.new("Frame")
+OmegaPanel.Size = UDim2.new(0.9, 0, 0, 148)
+OmegaPanel.Position = UDim2.new(0.05, 0, 0, 438)
+OmegaPanel.BackgroundColor3 = Color3.fromRGB(18, 13, 30)
+OmegaPanel.BorderSizePixel = 0
+OmegaPanel.Parent = Frame
+Instance.new("UICorner", OmegaPanel).CornerRadius = UDim.new(0, 12)
+local omegaStroke = Instance.new("UIStroke", OmegaPanel)
+omegaStroke.Color = Color3.fromRGB(255, 215, 0)
+omegaStroke.Thickness = 1.2
+
+local omegaInfo = Instance.new("TextLabel")
+omegaInfo.Size = UDim2.new(0.94, 0, 0, 62)
+omegaInfo.Position = UDim2.new(0.03, 0, 0, 6)
+omegaInfo.BackgroundTransparency = 1
+omegaInfo.TextWrapped = true
+omegaInfo.TextXAlignment = Enum.TextXAlignment.Right
+omegaInfo.TextColor3 = Color3.fromRGB(240, 225, 255)
+omegaInfo.Font = Enum.Font.GothamBold
+omegaInfo.TextSize = 11
+omegaInfo.Parent = OmegaPanel
+
+local function refreshOmegaText()
+    local boostPct = math.floor(getEffectiveRareBoost() * 100)
+    omegaInfo.Text = string.format(
+        "🌌 بكج أوميغا | حظ تاريخي: +%d%% (Pity: %d/12)\n🚗 آخر سحب: %s | النوادر: %d/%d",
+        boostPct,
+        CONFIG.OmegaPityCount,
+        CONFIG.OmegaLastPull,
+        CONFIG.OmegaRarePulls,
+        CONFIG.OmegaTotalPulls
+    )
+end
+refreshOmegaText()
+
+local pullOmegaBtn = Instance.new("TextButton")
+pullOmegaBtn.Size = UDim2.new(0.94, 0, 0, 36)
+pullOmegaBtn.Position = UDim2.new(0.03, 0, 0, 74)
+pullOmegaBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
+pullOmegaBtn.Text = "✨ سحب سيارة نادرة (بكج أوميغا)"
+pullOmegaBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+pullOmegaBtn.Font = Enum.Font.GothamBold
+pullOmegaBtn.TextSize = 12
+pullOmegaBtn.Parent = OmegaPanel
+Instance.new("UICorner", pullOmegaBtn).CornerRadius = UDim.new(0, 10)
+
+local boostLuckBtn = Instance.new("TextButton")
+boostLuckBtn.Size = UDim2.new(0.94, 0, 0, 28)
+boostLuckBtn.Position = UDim2.new(0.03, 0, 0, 115)
+boostLuckBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+boostLuckBtn.Text = "📜 تعزيز الحظ التاريخي (+5%)"
+boostLuckBtn.TextColor3 = Color3.fromRGB(216, 180, 254)
+boostLuckBtn.Font = Enum.Font.GothamBold
+boostLuckBtn.TextSize = 11
+boostLuckBtn.Parent = OmegaPanel
+Instance.new("UICorner", boostLuckBtn).CornerRadius = UDim.new(0, 8)
+
+pullOmegaBtn.MouseButton1Click:Connect(function()
+    local picked, _, pityGuarantee = rollOmegaCrate()
+    refreshOmegaText()
+    Status.Text = pityGuarantee
+        and ("الحالة: ضمان أوميغا! " .. picked.name)
+        or ("الحالة: طلع لك " .. picked.name)
+end)
+
+boostLuckBtn.MouseButton1Click:Connect(function()
+    CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.05, 0, 0.45)
+    saveConfig()
+    refreshOmegaText()
+    Status.Text = "الحالة: تم رفع الحظ التاريخي ✅"
 end)
 
 -- فك الضغط تلقائياً عند الموت لمنع التعليق
@@ -690,11 +791,7 @@ RunService.Heartbeat:Connect(function()
     if not undergroundEnabled then return end
     local hrp = getHRP()
     if not hrp then return end
-
-    if not anchorCFrame then
-        anchorCFrame = hrp.CFrame
-    end
-
+    if not anchorCFrame then anchorCFrame = hrp.CFrame end
     setCharacterNoclip(true)
     local target = anchorCFrame - Vector3.new(0, CONFIG.UndergroundDepth, 0)
     hrp.AssemblyLinearVelocity = Vector3.zero
@@ -705,7 +802,7 @@ local Footer = Instance.new("TextLabel")
 Footer.Size = UDim2.new(1, 0, 0, 24)
 Footer.Position = UDim2.new(0, 0, 1, -28)
 Footer.BackgroundTransparency = 1
-Footer.Text = "A_1g | Delta Car Wash Helper"
+Footer.Text = "A_1g | Delta Car Wash + Omega Hub"
 Footer.TextColor3 = Color3.fromRGB(192, 132, 252)
 Footer.TextSize = 11
 Footer.Font = Enum.Font.GothamMedium
@@ -715,9 +812,7 @@ Footer.Parent = Frame
 task.spawn(function()
     while true do
         task.wait(CONFIG.BankInterval)
-        if autoBankEnabled then
-            triggerBankTransfer()
-        end
+        if autoBankEnabled then triggerBankTransfer() end
     end
 end)
 
@@ -750,17 +845,12 @@ task.spawn(function()
                 if anchor then
                     local dist = (anchor.Position - hrp.Position).Magnitude
                     if dist <= CONFIG.DetectRadius then
-                        if dist < nearestWashDist then
-                            nearestWashDist = dist
-                        end
-
+                        if dist < nearestWashDist then nearestWashDist = dist end
                         if espEnabled then
                             local gui = ensureBillboard(targetObj, anchor)
                             activeIds[gui.Name] = true
                             local lbl = gui:FindFirstChild("Label")
-                            if lbl then
-                                lbl.Text = string.format("🚗 %s | %dm", targetObj.Name, math.floor(dist))
-                            end
+                            if lbl then lbl.Text = string.format("🚗 %s | %dm", targetObj.Name, math.floor(dist)) end
                         end
                     end
                 end
@@ -769,9 +859,7 @@ task.spawn(function()
 
         if espEnabled then
             for _, tag in ipairs(TagFolder:GetChildren()) do
-                if not activeIds[tag.Name] then
-                    tag:Destroy()
-                end
+                if not activeIds[tag.Name] then tag:Destroy() end
             end
         end
 
