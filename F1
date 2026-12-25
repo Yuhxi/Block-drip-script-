@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Fixed Bank Transfer + Key: tx6)
+-- A_1g | ALL-IN-ONE HUB (No Key + Auto Walk to Bank + Manual Bank Pos)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
@@ -26,9 +27,6 @@ end
 local GuiParent = getGuiParent()
 
 local CONFIG = {
-    KeySystemEnabled = true,
-    ValidKeys = { "tx6", "a1g-vip", "delta-pro", "carwash-2026" },
-
     DetectRadius = 160,
     WashTriggerRadius = 26,
     HoldDuration = 6.5,
@@ -37,15 +35,19 @@ local CONFIG = {
     WashButtonPos = Vector2.new(0.87, 0.61),
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
 
-    -- البنك
+    -- البنك والمشي التلقائي
     BankInterval = 22,
+    BankWalkTimeout = 18,
+    BankArriveDistance = 6.5,
     BankCooldownAfterWash = 3.0,
     WashCooldownAfterBank = 2.5,
+    BankManualPos = nil, -- Vector3 يتم حفظه بزر "حفظ موقع البنك الحالي"
     BankButtonPos = Vector2.new(0.50, 0.80),
     DepositButtonPos = Vector2.new(0.53, 0.60),
-    BankKeywords = { "bank", "deposit", "atm", "transfer", "بنك", "ايداع", "تحويل" },
+    BankKeywords = { "bank", "deposit", "atm", "transfer", "teller", "بنك", "ايداع", "إيداع", "تحويل" },
     BankRemotePath = "",
     AutoScanBankRemotes = true,
+    DepositFullAmount = true,
 
     -- تحت الأرض
     UndergroundDepth = 12,
@@ -105,9 +107,18 @@ local function releaseInputClicks()
     end)
 end
 
+local function getChar()
+    return LocalPlayer.Character
+end
+
 local function getHRP()
-    local c = LocalPlayer.Character
+    local c = getChar()
     return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+    local c = getChar()
+    return c and c:FindFirstChildOfClass("Humanoid")
 end
 
 local function matchesKeywords(str, list)
@@ -120,16 +131,8 @@ local function matchesKeywords(str, list)
     return false
 end
 
-local function isValidKey(input)
-    local cleaned = tostring(input or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-    for _, k in ipairs(CONFIG.ValidKeys) do
-        if cleaned == k:lower() then return true end
-    end
-    return false
-end
-
 local function setCharacterNoclip(enabled)
-    local char = LocalPlayer.Character
+    local char = getChar()
     if not char then return end
     for _, part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then part.CanCollide = not enabled end
@@ -144,7 +147,7 @@ end
 
 local function looksLikeCar(obj)
     if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
-    local char = LocalPlayer.Character
+    local char = getChar()
     if char and obj:IsDescendantOf(char) then return false end
     if not obj:IsDescendantOf(Workspace) then return false end
     if Players:GetPlayerFromCharacter(obj:IsA("Model") and obj or obj.Parent) then return false end
@@ -157,7 +160,6 @@ local function looksLikeCar(obj)
     return false
 end
 
--- ضغط زر واجهة حقيقي داخل PlayerGui / CoreGui
 local function isGuiVisible(obj)
     local cur = obj
     while cur and cur ~= game do
@@ -174,10 +176,7 @@ local function clickGuiButton(btn)
         for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
             local sig = btn[sigName]
             if sig then
-                pcall(function()
-                    firesignal(sig)
-                    fired = true
-                end)
+                pcall(function() firesignal(sig); fired = true end)
             end
         end
     end
@@ -197,54 +196,199 @@ local function clickGuiButton(btn)
     return fired
 end
 
-local function findAndClickBankGui()
+local function getHandCashAmount()
+    local ls = LocalPlayer:FindFirstChild("leaderstats")
+    if ls then
+        for _, stat in ipairs(ls:GetChildren()) do
+            if matchesKeywords(stat.Name, { "cash", "money", "wallet", "hand", "فلوس", "كاش" }) then
+                local n = tonumber(tostring(stat.Value):gsub("[^%d%.]", ""))
+                if n and n > 0 then return math.floor(n) end
+            end
+        end
+    end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, lbl in ipairs(pg:GetDescendants()) do
+            if lbl:IsA("TextLabel") and isGuiVisible(lbl) and matchesKeywords(lbl.Text, { "hand balance", "cash", "$" }) then
+                local n = lbl.Text:match("%$([%d,]+)")
+                if n then return tonumber(n:gsub(",", "")) end
+            end
+        end
+    end
+    return nil
+end
+
+local function fillFullDepositInputs()
+    if not CONFIG.DepositFullAmount then return end
+    local amount = getHandCashAmount()
     local roots = { LocalPlayer:FindFirstChildOfClass("PlayerGui"), CoreGui }
+    for _, root in ipairs(roots) do
+        if not root then continue end
+        for _, tb in ipairs(root:GetDescendants()) do
+            if tb:IsA("TextBox") and not tb:IsDescendantOf(GuiParent) and isGuiVisible(tb) then
+                local hint = (tb.Name .. " " .. tb.PlaceholderText .. " " .. tb.Text):lower()
+                if matchesKeywords(hint, { "amount", "deposit", "money", "cash", "all", "max", "مبلغ", "ايداع" }) then
+                    pcall(function()
+                        tb:CaptureFocus()
+                        tb.Text = amount and tostring(amount) or "999999999"
+                        tb:ReleaseFocus(true)
+                    end)
+                end
+            end
+        end
+    end
+end
+
+local function findAndClickBankGui()
+    fillFullDepositInputs()
+    local roots = { LocalPlayer:FindFirstChildOfClass("PlayerGui"), CoreGui }
+    local priorityBtn = nil
+    local fallbackBtn = nil
+
     for _, root in ipairs(roots) do
         if not root then continue end
         for _, obj in ipairs(root:GetDescendants()) do
             if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
-                local textMatch = obj:IsA("TextButton") and matchesKeywords(obj.Text, { "deposit", "ايداع", "إيداع", "transfer", "تحويل" })
-                local nameMatch = matchesKeywords(obj.Name, { "deposit", "bank", "atm", "transfer" })
-                local childTextMatch = false
+                local combined = obj.Name .. " " .. (obj:IsA("TextButton") and obj.Text or "")
                 for _, d in ipairs(obj:GetDescendants()) do
-                    if d:IsA("TextLabel") and matchesKeywords(d.Text, { "deposit", "ايداع", "إيداع", "transfer", "تحويل" }) then
-                        childTextMatch = true
-                        break
-                    end
+                    if d:IsA("TextLabel") then combined = combined .. " " .. d.Text end
                 end
-                if textMatch or nameMatch or childTextMatch then
-                    if clickGuiButton(obj) then
-                        return true
-                    end
+                if matchesKeywords(combined, { "deposit all", "max", "all", "ايداع الكل", "الكل" }) then
+                    priorityBtn = obj
+                    break
+                elseif matchesKeywords(combined, { "deposit", "ايداع", "إيداع", "transfer", "تحويل" }) then
+                    fallbackBtn = fallbackBtn or obj
                 end
             end
         end
+        if priorityBtn then break end
+    end
+
+    local target = priorityBtn or fallbackBtn
+    if target then
+        return clickGuiButton(target)
     end
     return false
 end
 
 local function fireBankRemotes()
     local fired = false
+    local amount = getHandCashAmount()
+    local function tryRemote(r)
+        if r:IsA("RemoteEvent") then
+            pcall(function()
+                if amount then r:FireServer(amount) else r:FireServer() end
+                fired = true
+            end)
+        elseif r:IsA("RemoteFunction") then
+            pcall(function()
+                if amount then r:InvokeServer(amount) else r:InvokeServer() end
+                fired = true
+            end)
+        end
+    end
+
     if CONFIG.BankRemotePath ~= "" then
         local r = ReplicatedStorage:FindFirstChild(CONFIG.BankRemotePath, true)
-        if r and r:IsA("RemoteEvent") then
-            pcall(function() r:FireServer(); fired = true end)
-        elseif r and r:IsA("RemoteFunction") then
-            pcall(function() r:InvokeServer(); fired = true end)
-        end
+        if r then tryRemote(r) end
     end
     if CONFIG.AutoScanBankRemotes then
         for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
             if matchesKeywords(obj.Name, { "deposit", "bank", "atm", "transfer" }) then
-                if obj:IsA("RemoteEvent") then
-                    pcall(function() obj:FireServer(); fired = true end)
-                elseif obj:IsA("RemoteFunction") then
-                    pcall(function() obj:InvokeServer(); fired = true end)
-                end
+                tryRemote(obj)
             end
         end
     end
     return fired
+end
+
+local function findNearestBankTarget()
+    if CONFIG.BankManualPos then
+        return CONFIG.BankManualPos, nil, 0
+    end
+
+    local hrp = getHRP()
+    if not hrp then return nil end
+
+    local bestPos, bestObj, bestDist = nil, nil, math.huge
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+            local parent = obj.Parent
+            local text = obj:IsA("ProximityPrompt") and (obj.ActionText .. " " .. obj.ObjectText .. " " .. obj.Name) or (parent and parent.Name or "")
+            if matchesKeywords(text, CONFIG.BankKeywords) or (parent and matchesKeywords(parent.Name, CONFIG.BankKeywords)) then
+                local part = parent and (parent:IsA("BasePart") and parent or parent:FindFirstChildWhichIsA("BasePart", true))
+                if part then
+                    local d = (part.Position - hrp.Position).Magnitude
+                    if d < bestDist then
+                        bestDist, bestPos, bestObj = d, part.Position, obj
+                    end
+                end
+            end
+        elseif (obj:IsA("Model") or obj:IsA("BasePart")) and matchesKeywords(obj.Name, { "bank", "atm", "deposit", "بنك" }) then
+            local part = getAnchorPart(obj)
+            if part then
+                local d = (part.Position - hrp.Position).Magnitude
+                if d < bestDist then
+                    bestDist, bestPos, bestObj = d, part.Position, obj
+                end
+            end
+        end
+    end
+
+    return bestPos, bestObj, bestDist
+end
+
+local function walkToPosition(targetPos, statusCb)
+    local hrp = getHRP()
+    local hum = getHumanoid()
+    if not hrp or not hum then return false end
+
+    setCharacterNoclip(false)
+    local startTime = os.clock()
+
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 2.5,
+        AgentHeight = 5,
+        AgentCanJump = true,
+    })
+
+    local ok = pcall(function() path:ComputeAsync(hrp.Position, targetPos) end)
+    if ok and path.Status == Enum.PathStatus.Success then
+        local waypoints = path:GetWaypoints()
+        for i = 2, #waypoints do
+            if os.clock() - startTime > CONFIG.BankWalkTimeout then break end
+            hrp = getHRP()
+            hum = getHumanoid()
+            if not hrp or not hum then return false end
+            if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then return true end
+
+            local wp = waypoints[i]
+            if wp.Action == Enum.PathWaypointAction.Jump then
+                hum.Jump = true
+            end
+            hum:MoveTo(wp.Position)
+            local arrived = hum.MoveToFinished:Wait(2.5)
+            if not arrived then
+                hum:MoveTo(targetPos)
+            end
+            if statusCb then
+                statusCb(string.format("الحالة: يمشي للبنك (%dm)...", math.floor((hrp.Position - targetPos).Magnitude)))
+            end
+        end
+    end
+
+    local deadline = os.clock() + 4
+    while os.clock() < deadline do
+        hrp = getHRP()
+        hum = getHumanoid()
+        if not hrp or not hum then return false end
+        if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then return true end
+        hum:MoveTo(targetPos)
+        task.wait(0.25)
+    end
+
+    return (getHRP().Position - targetPos).Magnitude <= CONFIG.BankArriveDistance + 3
 end
 
 local StatusLabel
@@ -285,7 +429,7 @@ local function buildMainHub()
     Title.Size = UDim2.new(1, -46, 1, 0)
     Title.Position = UDim2.new(0, 10, 0, 0)
     Title.BackgroundTransparency = 1
-    Title.Text = "⚡ A_1g | HUB (VIP: tx6)"
+    Title.Text = "⚡ A_1g | AUTO BANK HUB"
     Title.TextColor3 = Color3.fromRGB(255, 215, 0)
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Font = Enum.Font.GothamBold
@@ -308,7 +452,7 @@ local function buildMainHub()
     StatusLabel.Size = UDim2.new(1, -16, 0, 24)
     StatusLabel.Position = UDim2.new(0, 8, 0, 45)
     StatusLabel.BackgroundTransparency = 1
-    StatusLabel.Text = "الحالة: جاهز (tx6)"
+    StatusLabel.Text = "الحالة: جاهز (بدون مفتاح)"
     StatusLabel.TextColor3 = Color3.fromRGB(216, 180, 254)
     StatusLabel.Font = Enum.Font.GothamMedium
     StatusLabel.TextSize = 11.5
@@ -520,7 +664,7 @@ local function buildMainHub()
         local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
         pcall(function() VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0) end)
 
-        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        local tool = getChar() and getChar():FindFirstChildOfClass("Tool")
         if tool then pcall(function() tool:Activate() end) end
 
         task.wait(CONFIG.HoldDuration)
@@ -536,32 +680,38 @@ local function buildMainHub()
         if not force and (os.clock() - ActionLock.lastWashEnd < CONFIG.BankCooldownAfterWash) then return end
 
         local prevOwner = ActionLock.owner
+        local prevUnderground = undergroundEnabled
         ActionLock.owner = "bank"
         releaseInputClicks()
-        StatusLabel.Text = "الحالة: جاري إيداع الفلوس..."
 
-        local done = false
+        if prevUnderground then
+            undergroundEnabled = false
+            setCharacterNoclip(false)
+        end
 
-        -- 1) Prompts / ClickDetectors للبنك
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("ProximityPrompt") and matchesKeywords(obj.ActionText .. " " .. obj.ObjectText .. " " .. obj.Name, CONFIG.BankKeywords) then
-                if fireproximityprompt then pcall(function() fireproximityprompt(obj); done = true end) end
-            elseif obj:IsA("ClickDetector") and obj.Parent and matchesKeywords(obj.Parent.Name, CONFIG.BankKeywords) then
-                if fireclickdetector then pcall(function() fireclickdetector(obj); done = true end) end
+        StatusLabel.Text = "الحالة: يبحث عن أقرب بنك..."
+        local bankPos, bankObj = findNearestBankTarget()
+        if bankPos then
+            walkToPosition(bankPos, function(msg) StatusLabel.Text = msg end)
+            if bankObj and bankObj:IsA("ProximityPrompt") and fireproximityprompt then
+                pcall(function() fireproximityprompt(bankObj) end)
+                task.wait(0.35)
+            elseif bankObj and bankObj:IsA("ClickDetector") and fireclickdetector then
+                pcall(function() fireclickdetector(bankObj) end)
+                task.wait(0.35)
             end
         end
 
-        -- 2) زر DEPOSIT الحقيقي في واجهة البنك
-        if findAndClickBankGui() then
-            done = true
+        StatusLabel.Text = "الحالة: تحويل الفلوس كاملة..."
+        local done = false
+
+        for _ = 1, 2 do
+            if findAndClickBankGui() then done = true end
+            if fireBankRemotes() then done = true end
+            if done then break end
+            task.wait(0.35)
         end
 
-        -- 3) Remotes
-        if fireBankRemotes() then
-            done = true
-        end
-
-        -- 4) احتياط إحداثيات الشاشة
         if not done then
             local vp = Camera.ViewportSize
             for _, pt in ipairs({ CONFIG.DepositButtonPos, CONFIG.BankButtonPos }) do
@@ -576,15 +726,38 @@ local function buildMainHub()
 
         ActionLock.lastBankEnd = os.clock()
         ActionLock.owner = prevOwner
-        StatusLabel.Text = done and "الحالة: تم إرسال طلب التحويل ✅" or "الحالة: لم يُعثر على زر إيداع (جرّب فتح البنك)"
+
+        if prevUnderground then
+            undergroundEnabled = true
+            local hrp = getHRP()
+            if hrp then anchorCFrame = hrp.CFrame end
+            setCharacterNoclip(true)
+        end
+
+        StatusLabel.Text = done and "الحالة: تم إيداع الفلوس ✅" or "الحالة: وصل للبنك (تحقق من الإيداع)"
     end
 
     addToggle(pMain, "ESP قوي (سيارات + لاعبين)", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", false, function(v) autoWashEnabled = v end)
-    addToggle(pMain, "تحويل تلقائي إلى البنك", false, function(v) autoBankEnabled = v end)
-    addActionBtn(pMain, "💸 اختبار تحويل الفلوس الآن", function()
+    addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
+    addActionBtn(pMain, "🏦 امشي لأقرب بنك وحوّل الكل الآن", function()
         task.spawn(function() runAutoBank(true) end)
     end)
+
+    local bankPosBtn = addActionBtn(pMain, "📍 حفظ موقع البنك الحالي", function()
+        local hrp = getHRP()
+        if hrp then
+            CONFIG.BankManualPos = hrp.Position
+            StatusLabel.Text = string.format("الحالة: حُفظ البنك (%.0f, %.0f, %.0f)", hrp.Position.X, hrp.Position.Y, hrp.Position.Z)
+        end
+    end)
+
+    addActionBtn(pMain, "♻️ مسح موقع البنك المحفوظ", function()
+        CONFIG.BankManualPos = nil
+        bankPosBtn.Text = "📍 حفظ موقع البنك الحالي"
+        StatusLabel.Text = "الحالة: عاد للبحث التلقائي عن البنك"
+    end)
+
     addStepper(pMain, "مدة الضغط: ", 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration, function() return CONFIG.HoldDuration end, function(v) CONFIG.HoldDuration = v end, "%.1fs")
     addToggle(pMain, "النزول تحت الأرض", false, function(v)
         undergroundEnabled = v
@@ -878,7 +1051,7 @@ local function buildMainHub()
         local hrp = getHRP()
         if not hrp then return end
 
-        if undergroundEnabled then
+        if undergroundEnabled and ActionLock.owner ~= "bank" then
             if not anchorCFrame then anchorCFrame = hrp.CFrame end
             setCharacterNoclip(true)
             hrp.AssemblyLinearVelocity = Vector3.zero
@@ -886,7 +1059,7 @@ local function buildMainHub()
         end
 
         if CONFIG.CarSpeedEnabled then
-            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            local hum = getHumanoid()
             local seat = hum and hum.SeatPart
             if seat and seat:IsA("VehicleSeat") then
                 local vel = seat.AssemblyLinearVelocity
@@ -900,80 +1073,4 @@ local function buildMainHub()
     end)
 end
 
-local function buildKeyGate()
-    local KeyGui = Instance.new("ScreenGui")
-    KeyGui.Name = "A_1g_KeyGate"
-    KeyGui.ResetOnSpawn = false
-    KeyGui.Parent = GuiParent
-
-    local Box = Instance.new("Frame")
-    Box.Size = UDim2.new(0, 290, 0, 185)
-    Box.Position = UDim2.new(0.5, -145, 0.5, -92)
-    Box.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
-    Box.Active = true
-    Box.Draggable = true
-    Box.Parent = KeyGui
-    Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 14)
-    local s = Instance.new("UIStroke", Box)
-    s.Color = Color3.fromRGB(168, 85, 247)
-    s.Thickness = 1.8
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -20, 0, 38)
-    lbl.Position = UDim2.new(0, 10, 0, 10)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = "🔐 A_1g Key System (Multi-Key)"
-    lbl.TextColor3 = Color3.fromRGB(255, 215, 0)
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 14
-    lbl.Parent = Box
-
-    local input = Instance.new("TextBox")
-    input.Size = UDim2.new(0.88, 0, 0, 40)
-    input.Position = UDim2.new(0.06, 0, 0, 56)
-    input.BackgroundColor3 = Color3.fromRGB(26, 22, 38)
-    input.PlaceholderText = "أدخل المفتاح (مثال: tx6)"
-    input.Text = "tx6"
-    input.TextColor3 = Color3.fromRGB(255, 255, 255)
-    input.Font = Enum.Font.GothamBold
-    input.TextSize = 13
-    input.Parent = Box
-    Instance.new("UICorner", input).CornerRadius = UDim.new(0, 10)
-
-    local verify = Instance.new("TextButton")
-    verify.Size = UDim2.new(0.88, 0, 0, 40)
-    verify.Position = UDim2.new(0.06, 0, 0, 106)
-    verify.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
-    verify.Text = "تفعيل الدخول"
-    verify.TextColor3 = Color3.fromRGB(255, 215, 0)
-    verify.Font = Enum.Font.GothamBold
-    verify.TextSize = 13
-    verify.Parent = Box
-    Instance.new("UICorner", verify).CornerRadius = UDim.new(0, 10)
-
-    local msg = Instance.new("TextLabel")
-    msg.Size = UDim2.new(1, -20, 0, 22)
-    msg.Position = UDim2.new(0, 10, 1, -28)
-    msg.BackgroundTransparency = 1
-    msg.Text = "مفاتيح متعددة مفعّلة"
-    msg.TextColor3 = Color3.fromRGB(200, 175, 245)
-    msg.Font = Enum.Font.GothamMedium
-    msg.TextSize = 11
-    msg.Parent = Box
-
-    verify.MouseButton1Click:Connect(function()
-        if isValidKey(input.Text) then
-            KeyGui:Destroy()
-            buildMainHub()
-        else
-            msg.Text = "المفتاح غير صحيح ❌"
-            msg.TextColor3 = Color3.fromRGB(255, 90, 90)
-        end
-    end)
-end
-
-if CONFIG.KeySystemEnabled then
-    buildKeyGate()
-else
-    buildMainHub()
-end
+buildMainHub()
