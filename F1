@@ -1,4 +1,4 @@
--- ===local Players = game:GetService("Players")
+local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
@@ -408,11 +408,13 @@ task.spawn(rescanTrackedItems)
 local hubGui = Instance.new("ScreenGui")
 hubGui.Name = "A_1g_ClassicHoldHub"
 hubGui.ResetOnSpawn = false
+hubGui.DisplayOrder = 50
+hubGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 hubGui.Parent = GuiParent
 
 local vp = Camera.ViewportSize
-local hubW = math.clamp(vp.X * 0.38, 265, 340)
-local hubH = math.clamp(vp.Y * 0.80, 275, 385)
+local hubW = math.clamp(vp.X * 0.42, 275, 350)
+local hubH = math.clamp(vp.Y * 0.82, 290, 395)
 
 local hubFrame = Instance.new("Frame")
 hubFrame.Size = UDim2.fromOffset(hubW, hubH)
@@ -422,6 +424,7 @@ hubFrame.BorderSizePixel = 0
 hubFrame.Active = true
 hubFrame.Draggable = true
 hubFrame.ClipsDescendants = true
+hubFrame.ZIndex = 10
 hubFrame.Parent = hubGui
 hubFrameRef = hubFrame
 Instance.new("UICorner", hubFrame).CornerRadius = UDim.new(0, 14)
@@ -440,6 +443,7 @@ hubTitle.Text = "⚡ A_1g | HOLD, AIM & ESP"
 hubTitle.TextColor3 = Color3.fromRGB(250, 204, 21)
 hubTitle.Font = Enum.Font.GothamBold
 hubTitle.TextSize = 12
+hubTitle.ZIndex = 12
 hubTitle.Parent = hubFrame
 
 local minimized = false
@@ -451,6 +455,7 @@ miniBtn.Text = "-"
 miniBtn.TextColor3 = Color3.fromRGB(250, 204, 21)
 miniBtn.Font = Enum.Font.GothamBold
 miniBtn.TextSize = 15
+miniBtn.ZIndex = 12
 miniBtn.Parent = hubFrame
 Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 7)
 
@@ -462,22 +467,26 @@ hubStatus.Text = CONFIG.SavedPlaceCFrame and "الحالة: جاهز (مكان �
 hubStatus.TextColor3 = Color3.fromRGB(216, 180, 254)
 hubStatus.Font = Enum.Font.GothamMedium
 hubStatus.TextSize = 10.5
+hubStatus.ZIndex = 12
 hubStatus.Parent = hubFrame
 
 local tabBar = Instance.new("Frame")
 tabBar.Size = UDim2.new(1, -12, 0, 28)
 tabBar.Position = UDim2.fromOffset(6, 54)
 tabBar.BackgroundTransparency = 1
+tabBar.ZIndex = 12
 tabBar.Parent = hubFrame
 
 local tabLayout = Instance.new("UIListLayout", tabBar)
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Padding = UDim.new(0, 4)
 
 local bodyArea = Instance.new("Frame")
 bodyArea.Size = UDim2.new(1, -12, 1, -90)
 bodyArea.Position = UDim2.fromOffset(6, 86)
 bodyArea.BackgroundTransparency = 1
+bodyArea.ZIndex = 12
 bodyArea.Parent = hubFrame
 
 miniBtn.MouseButton1Click:Connect(function()
@@ -494,16 +503,21 @@ local pages, tabButtons = {}, {}
 local function createPage(name)
 	local sf = Instance.new("ScrollingFrame")
 	sf.Name = name
-	sf.Size = UDim2.new(1, 0, 1, 0)
+	sf.Size = UDim2.fromScale(1, 1)
+	sf.Position = UDim2.fromOffset(0, 0)
 	sf.BackgroundTransparency = 1
+	sf.BorderSizePixel = 0
+	sf.ScrollingEnabled = true
 	sf.ScrollBarThickness = 3
 	sf.ScrollBarImageColor3 = Color3.fromRGB(168, 85, 247)
-	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+	sf.CanvasSize = UDim2.fromScale(0, 0)
 	sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	sf.Visible = false
+	sf.ZIndex = 13
 	sf.Parent = bodyArea
 
 	local layout = Instance.new("UIListLayout", sf)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Padding = UDim.new(0, 6)
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	local pad = Instance.new("UIPadding", sf)
@@ -521,23 +535,25 @@ local function switchTab(name)
 	end
 end
 
-local function addTab(name, label)
+local function addTab(name, label, order)
 	local b = Instance.new("TextButton")
+	b.LayoutOrder = order
 	b.Size = UDim2.new(0.24, 0, 1, 0)
 	b.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
 	b.Text = label
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 10
+	b.ZIndex = 14
 	b.Parent = tabBar
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
 	b.MouseButton1Click:Connect(function() switchTab(name) end)
 	tabButtons[name] = b
 end
 
-addTab("main", "الرئيسية")
-addTab("aim", "Aimbot")
-addTab("esp", "ESP")
-addTab("cfg", "إعدادات")
+addTab("main", "الرئيسية", 1)
+addTab("aim", "Aimbot", 2)
+addTab("esp", "ESP", 3)
+addTab("cfg", "إعدادات", 4)
 
 local pMain = createPage("main")
 local pAim = createPage("aim")
@@ -552,6 +568,7 @@ local function addBtn(parent, text, bg, fn)
 	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 11
+	b.ZIndex = 15
 	b.Parent = parent
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 	b.MouseButton1Click:Connect(fn)
@@ -567,6 +584,7 @@ local function addToggle(parent, text, initial, onToggle)
 	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Font = Enum.Font.GothamSemibold
 	b.TextSize = 11
+	b.ZIndex = 15
 	b.Parent = parent
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 
@@ -588,6 +606,7 @@ local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
 	local row = Instance.new("Frame")
 	row.Size = UDim2.new(0.96, 0, 0, 34)
 	row.BackgroundColor3 = Color3.fromRGB(20, 16, 30)
+	row.ZIndex = 15
 	row.Parent = parent
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
 
@@ -599,6 +618,7 @@ local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
 	minus.TextColor3 = Color3.fromRGB(250, 204, 21)
 	minus.Font = Enum.Font.GothamBold
 	minus.TextSize = 13
+	minus.ZIndex = 16
 	minus.Parent = row
 	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
 
@@ -609,6 +629,7 @@ local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
 	lbl.TextColor3 = Color3.fromRGB(216, 180, 254)
 	lbl.Font = Enum.Font.GothamBold
 	lbl.TextSize = 10.5
+	lbl.ZIndex = 16
 	lbl.Parent = row
 
 	local plus = Instance.new("TextButton")
@@ -619,6 +640,7 @@ local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
 	plus.TextColor3 = Color3.fromRGB(250, 204, 21)
 	plus.Font = Enum.Font.GothamBold
 	plus.TextSize = 13
+	plus.ZIndex = 16
 	plus.Parent = row
 	Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
 
@@ -705,11 +727,15 @@ addBtn(pCfg, "↩️ إعادة ضبط المصنع", Color3.fromRGB(68, 22, 34)
 end)
 
 switchTab("main")
+task.defer(function()
+	switchTab("main")
+end)
 
 local aimOverlay = Instance.new("ScreenGui")
 aimOverlay.Name = "A_1g_AimOverlay"
 aimOverlay.IgnoreGuiInset = true
 aimOverlay.ResetOnSpawn = false
+aimOverlay.DisplayOrder = 10
 aimOverlay.Parent = GuiParent
 
 local fovCircle = Instance.new("Frame")
