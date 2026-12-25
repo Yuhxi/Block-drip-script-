@@ -1,7 +1,7 @@
 -- ==========================================================
 -- Car Detector ESP + Auto Wash + Auto Bank + Underground
 -- Developed by: A_1g | Executor: Delta (Mobile)
--- Added: Config Save/Load + Save/Teleport Location
+-- Fixed: Anti-Freeze Scan + Reliable Hold + Save/Teleport
 -- ==========================================================
 
 local Players = game:GetService("Players")
@@ -15,22 +15,22 @@ local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
 local CONFIG = {
-    DetectRadius = 90,              -- مدى رصد السيارة القادمة (studs)
-    WashTriggerRadius = 24,         -- المسافة التي يبدأ عندها الضغط على التنظيف
-    HoldDuration = 6.5,             -- مدة الضغط الافتراضية (ثواني)
+    DetectRadius = 90,
+    WashTriggerRadius = 24,
+    HoldDuration = 6.5,
     MinHoldDuration = 1.0,
     MaxHoldDuration = 20.0,
-    WashButtonPos = Vector2.new(0.87, 0.61), -- موقع زر HOLD TO WASH النسبي على الشاشة
+    WashButtonPos = Vector2.new(0.87, 0.61),
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
 
     -- إعدادات التحويل التلقائي للبنك
-    BankInterval = 20,              -- الفاصل الزمني بين كل محاولة تحويل (ثواني)
-    BankButtonPos = Vector2.new(0.50, 0.80), -- موقع زر البنك/الإيداع النسبي على الشاشة (عدّله حسب اللعبة)
+    BankInterval = 20,
+    BankButtonPos = Vector2.new(0.50, 0.80),
     BankKeywords = { "bank", "deposit", "atm", "transfer", "بنك", "ايداع", "تحويل" },
-    BankRemotePath = "",            -- اختياري: اسم أو مسار RemoteEvent داخل ReplicatedStorage إن وجد
+    BankRemotePath = "",
 
     -- إعدادات النزول تحت الأرض
-    UndergroundDepth = 12,          -- عمق النزول الافتراضي (studs)
+    UndergroundDepth = 12,
     MinDepth = 2,
     MaxDepth = 80,
 
@@ -222,6 +222,7 @@ local autoBankEnabled = false
 local undergroundEnabled = false
 local isWashing = false
 local isBanking = false
+local washStartedAt = 0
 local anchorCFrame = nil
 
 local function getHRP()
@@ -307,47 +308,79 @@ local function matchesKeywords(str, list)
     return false
 end
 
+local function sendWashInput(x, y, isDown)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, isDown, game, 0)
+    end)
+    pcall(function()
+        if VirtualInputManager.SendTouchEvent then
+            VirtualInputManager:SendTouchEvent(
+                77,
+                isDown and Enum.UserInputState.Begin or Enum.UserInputState.End,
+                x,
+                y
+            )
+        end
+    end)
+end
+
+local function forceReleaseWash(x, y)
+    sendWashInput(x, y, false)
+    isWashing = false
+end
+
 local function triggerWashAction()
+    if isWashing and (os.clock() - washStartedAt) > (CONFIG.HoldDuration + 4) then
+        local vp = Camera.ViewportSize
+        forceReleaseWash(vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y)
+    end
     if isWashing then return end
+
     isWashing = true
+    washStartedAt = os.clock()
     Status.Text = string.format("الحالة: ضغط التنظيف (%.1fs)...", CONFIG.HoldDuration)
 
     task.spawn(function()
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("ProximityPrompt") and (matchesKeywords(obj.ActionText, { "wash" }) or matchesKeywords(obj.ObjectText, { "wash" }) or matchesKeywords(obj.Name, { "wash" })) then
-                if fireproximityprompt then
-                    pcall(function() fireproximityprompt(obj) end)
-                end
-            elseif obj:IsA("ClickDetector") and obj.Parent and matchesKeywords(obj.Parent.Name, { "wash" }) then
-                if fireclickdetector then
-                    pcall(function() fireclickdetector(obj) end)
-                end
-            end
-        end
-
         local vp = Camera.ViewportSize
         local x = vp.X * CONFIG.WashButtonPos.X
         local y = vp.Y * CONFIG.WashButtonPos.Y
 
-        pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        end)
+        -- فك أي ضغط قديم قبل البدء
+        sendWashInput(x, y, false)
+        task.wait(0.05)
 
-        local char = LocalPlayer.Character
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        if tool then
-            pcall(function() tool:Activate() end)
+        -- تفعيل سريع لأقرب Prompt/ClickDetector للتنظيف فقط
+        local hrp = getHRP()
+        if hrp then
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if (obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector")) and matchesKeywords(obj.Name, { "wash" }) then
+                    local part = obj.Parent and (obj.Parent:IsA("BasePart") and obj.Parent or obj.Parent:FindFirstChildWhichIsA("BasePart"))
+                    if part and (part.Position - hrp.Position).Magnitude <= CONFIG.WashTriggerRadius + 10 then
+                        if obj:IsA("ProximityPrompt") and fireproximityprompt then
+                            pcall(function() fireproximityprompt(obj) end)
+                        elseif obj:IsA("ClickDetector") and fireclickdetector then
+                            pcall(function() fireclickdetector(obj) end)
+                        end
+                    end
+                end
+            end
         end
 
-        task.wait(CONFIG.HoldDuration)
+        sendWashInput(x, y, true)
 
-        pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-        end)
+        local deadline = os.clock() + CONFIG.HoldDuration
+        while os.clock() < deadline do
+            local char = LocalPlayer.Character
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if tool then
+                pcall(function() tool:Activate() end)
+            end
+            task.wait(0.25)
+        end
 
+        forceReleaseWash(x, y)
         Status.Text = "الحالة: اكتمل التنظيف"
-        task.wait(1.5)
-        isWashing = false
+        task.wait(0.6)
     end)
 end
 
@@ -359,24 +392,6 @@ local function triggerBankTransfer()
 
     task.spawn(function()
         local triggered = false
-
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("ProximityPrompt") and (matchesKeywords(obj.ActionText, CONFIG.BankKeywords) or matchesKeywords(obj.ObjectText, CONFIG.BankKeywords) or matchesKeywords(obj.Name, CONFIG.BankKeywords)) then
-                if fireproximityprompt then
-                    pcall(function()
-                        fireproximityprompt(obj)
-                        triggered = true
-                    end)
-                end
-            elseif obj:IsA("ClickDetector") and obj.Parent and matchesKeywords(obj.Parent.Name, CONFIG.BankKeywords) then
-                if fireclickdetector then
-                    pcall(function()
-                        fireclickdetector(obj)
-                        triggered = true
-                    end)
-                end
-            end
-        end
 
         if CONFIG.BankRemotePath ~= "" then
             local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -400,7 +415,7 @@ local function triggerBankTransfer()
             end)
         end
 
-        task.wait(0.8)
+        task.wait(0.6)
         if not isWashing then
             Status.Text = undergroundEnabled and string.format("الحالة: تحت الأرض (-%d)", CONFIG.UndergroundDepth) or prevText
         end
@@ -657,6 +672,19 @@ makeActionBtn("📂 تحميل الإعدادات", 0.52, 0.43, 424, function()
     end
 end)
 
+-- فك الضغط تلقائياً عند الموت لمنع التعليق
+LocalPlayer.CharacterAdded:Connect(function(char)
+    local vp = Camera.ViewportSize
+    forceReleaseWash(vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y)
+    local hum = char:WaitForChild("Humanoid", 6)
+    if hum then
+        hum.Died:Connect(function()
+            local curVP = Camera.ViewportSize
+            forceReleaseWash(curVP.X * CONFIG.WashButtonPos.X, curVP.Y * CONFIG.WashButtonPos.Y)
+        end)
+    end
+end)
+
 -- تثبيت العمق تحت الأرض ومنع السقوط في الـ Void
 RunService.Heartbeat:Connect(function()
     if not undergroundEnabled then return end
@@ -693,18 +721,32 @@ task.spawn(function()
     end
 end)
 
--- حلقة الرصد والتنظيف
+-- حلقة الرصد والتنظيف الخفيفة (بدون تعليق)
 task.spawn(function()
-    while task.wait(0.35) do
+    while task.wait(0.45) do
         local hrp = getHRP()
         if not hrp then continue end
 
         local activeIds = {}
         local nearestWashDist = math.huge
+        local checked = 0
 
-        for _, obj in ipairs(Workspace:GetDescendants()) do
-            if looksLikeCar(obj) then
-                local anchor = getAnchorPart(obj)
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if checked > 120 then break end
+            checked += 1
+
+            local targetObj = obj
+            if not looksLikeCar(targetObj) and obj:IsA("Folder") then
+                for _, child in ipairs(obj:GetChildren()) do
+                    if looksLikeCar(child) then
+                        targetObj = child
+                        break
+                    end
+                end
+            end
+
+            if looksLikeCar(targetObj) then
+                local anchor = getAnchorPart(targetObj)
                 if anchor then
                     local dist = (anchor.Position - hrp.Position).Magnitude
                     if dist <= CONFIG.DetectRadius then
@@ -713,11 +755,11 @@ task.spawn(function()
                         end
 
                         if espEnabled then
-                            local gui = ensureBillboard(obj, anchor)
+                            local gui = ensureBillboard(targetObj, anchor)
                             activeIds[gui.Name] = true
                             local lbl = gui:FindFirstChild("Label")
                             if lbl then
-                                lbl.Text = string.format("🚗 %s | %dm", obj.Name, math.floor(dist))
+                                lbl.Text = string.format("🚗 %s | %dm", targetObj.Name, math.floor(dist))
                             end
                         end
                     end
@@ -733,7 +775,7 @@ task.spawn(function()
             end
         end
 
-        if autoWashEnabled and nearestWashDist <= CONFIG.WashTriggerRadius then
+        if autoWashEnabled and nearestWashDist <= CONFIG.WashTriggerRadius and not isWashing then
             triggerWashAction()
         elseif autoWashEnabled and not isWashing and not isBanking and not undergroundEnabled then
             Status.Text = "الحالة: يراقب قدوم السيارة..."
