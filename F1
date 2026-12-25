@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Deposit Input Fix + Save/TP + Post-Wash Bank)
+-- A_1g | ALL-IN-ONE HUB (Config Save/Load + Deposit + Save/TP)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -95,6 +95,125 @@ local CONFIG = {
     AntiAFK = true,
 }
 
+local CONFIG_FILE = "A_1g_Config.json"
+local MemoryConfigCache = nil
+
+local function vec3ToTable(v)
+    if typeof(v) ~= "Vector3" then return nil end
+    return { v.X, v.Y, v.Z }
+end
+
+local function tableToVec3(t)
+    if type(t) == "table" and #t == 3 then
+        return Vector3.new(t[1], t[2], t[3])
+    end
+    return nil
+end
+
+local function cframeToTable(cf)
+    if typeof(cf) ~= "CFrame" then return nil end
+    return { cf:GetComponents() }
+end
+
+local function tableToCFrame(t)
+    if type(t) == "table" and #t == 12 then
+        return CFrame.new(unpack(t))
+    end
+    return nil
+end
+
+local function serializeConfig()
+    return {
+        HoldDuration = CONFIG.HoldDuration,
+        WashButtonPos = { CONFIG.WashButtonPos.X, CONFIG.WashButtonPos.Y },
+        BankInterval = CONFIG.BankInterval,
+        AutoDepositAfterWash = CONFIG.AutoDepositAfterWash,
+        BankManualPos = vec3ToTable(CONFIG.BankManualPos),
+        SavedPlaceCFrame = cframeToTable(CONFIG.SavedPlaceCFrame),
+        SavedReturnCFrame = cframeToTable(CONFIG.SavedReturnCFrame),
+        PhaseThroughWallsToBank = CONFIG.PhaseThroughWallsToBank,
+        GodModeEnabled = CONFIG.GodModeEnabled,
+        ReturnOnDeath = CONFIG.ReturnOnDeath,
+        AntiFinishEnabled = CONFIG.AntiFinishEnabled,
+        SafeModeAntiBan = CONFIG.SafeModeAntiBan,
+        AutoScanBankRemotes = CONFIG.AutoScanBankRemotes,
+        UndergroundDepth = CONFIG.UndergroundDepth,
+        TeamCheck = CONFIG.TeamCheck,
+        ShowFOVCircle = CONFIG.ShowFOVCircle,
+        CarSpeedMultiplier = CONFIG.CarSpeedMultiplier,
+        AimFOV = CONFIG.AimFOV,
+        AimSmoothness = CONFIG.AimSmoothness,
+        PlayerESP = CONFIG.PlayerESP,
+        CarESP = CONFIG.CarESP,
+        TracersEnabled = CONFIG.TracersEnabled,
+        AntiAFK = CONFIG.AntiAFK,
+    }
+end
+
+local function applyConfigData(data)
+    if type(data) ~= "table" then return false end
+    if type(data.HoldDuration) == "number" then CONFIG.HoldDuration = data.HoldDuration end
+    if type(data.WashButtonPos) == "table" and #data.WashButtonPos == 2 then
+        CONFIG.WashButtonPos = Vector2.new(data.WashButtonPos[1], data.WashButtonPos[2])
+    end
+    if type(data.BankInterval) == "number" then CONFIG.BankInterval = data.BankInterval end
+    if type(data.AutoDepositAfterWash) == "boolean" then CONFIG.AutoDepositAfterWash = data.AutoDepositAfterWash end
+    CONFIG.BankManualPos = tableToVec3(data.BankManualPos) or CONFIG.BankManualPos
+    CONFIG.SavedPlaceCFrame = tableToCFrame(data.SavedPlaceCFrame) or CONFIG.SavedPlaceCFrame
+    CONFIG.SavedReturnCFrame = tableToCFrame(data.SavedReturnCFrame) or CONFIG.SavedReturnCFrame
+    if type(data.PhaseThroughWallsToBank) == "boolean" then CONFIG.PhaseThroughWallsToBank = data.PhaseThroughWallsToBank end
+    if type(data.GodModeEnabled) == "boolean" then CONFIG.GodModeEnabled = data.GodModeEnabled end
+    if type(data.ReturnOnDeath) == "boolean" then CONFIG.ReturnOnDeath = data.ReturnOnDeath end
+    if type(data.AntiFinishEnabled) == "boolean" then CONFIG.AntiFinishEnabled = data.AntiFinishEnabled end
+    if type(data.SafeModeAntiBan) == "boolean" then CONFIG.SafeModeAntiBan = data.SafeModeAntiBan end
+    if type(data.AutoScanBankRemotes) == "boolean" then CONFIG.AutoScanBankRemotes = data.AutoScanBankRemotes end
+    if type(data.UndergroundDepth) == "number" then CONFIG.UndergroundDepth = data.UndergroundDepth end
+    if type(data.TeamCheck) == "boolean" then CONFIG.TeamCheck = data.TeamCheck end
+    if type(data.ShowFOVCircle) == "boolean" then CONFIG.ShowFOVCircle = data.ShowFOVCircle end
+    if type(data.CarSpeedMultiplier) == "number" then CONFIG.CarSpeedMultiplier = data.CarSpeedMultiplier end
+    if type(data.AimFOV) == "number" then CONFIG.AimFOV = data.AimFOV end
+    if type(data.AimSmoothness) == "number" then CONFIG.AimSmoothness = data.AimSmoothness end
+    if type(data.PlayerESP) == "boolean" then CONFIG.PlayerESP = data.PlayerESP end
+    if type(data.CarESP) == "boolean" then CONFIG.CarESP = data.CarESP end
+    if type(data.TracersEnabled) == "boolean" then CONFIG.TracersEnabled = data.TracersEnabled end
+    if type(data.AntiAFK) == "boolean" then CONFIG.AntiAFK = data.AntiAFK end
+    return true
+end
+
+local function saveConfig()
+    local payload = serializeConfig()
+    MemoryConfigCache = payload
+    if writefile then
+        local ok = pcall(function()
+            writefile(CONFIG_FILE, HttpService:JSONEncode(payload))
+        end)
+        return ok
+    end
+    return true
+end
+
+local function loadConfig()
+    if isfile and readfile then
+        local ok, raw = pcall(function()
+            if isfile(CONFIG_FILE) then return readfile(CONFIG_FILE) end
+            return nil
+        end)
+        if ok and raw and raw ~= "" then
+            local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+            if decOk and applyConfigData(decoded) then
+                MemoryConfigCache = decoded
+                return true
+            end
+        end
+    end
+    if MemoryConfigCache then
+        return applyConfigData(MemoryConfigCache)
+    end
+    return false
+end
+
+loadConfig()
+
 for _, name in ipairs({ "A_1g_CarWashHub", "A_1g_KeyGate", "A_1g_CarTags", "A_1g_Highlights", "A_1g_FOVGui" }) do
     local old = GuiParent:FindFirstChild(name) or CoreGui:FindFirstChild(name)
     if old then old:Destroy() end
@@ -179,7 +298,7 @@ end
 
 local function isSafeScreenPoint(x, y)
     local vp = Camera.ViewportSize
-    if y < vp.Y * 0.16 then return false end -- عدم لمس شريط القوائم العلوي
+    if y < vp.Y * 0.16 then return false end
     if HubFrameRef and HubFrameRef.Visible then
         local p, s = HubFrameRef.AbsolutePosition, HubFrameRef.AbsoluteSize
         if x >= p.X - 6 and x <= p.X + s.X + 6 and y >= p.Y - 6 and y <= p.Y + s.Y + 6 then
@@ -577,7 +696,7 @@ local function buildMainHub()
     StatusLabel.Size = UDim2.new(1, -16, 0, 24)
     StatusLabel.Position = UDim2.new(0, 8, 0, 45)
     StatusLabel.BackgroundTransparency = 1
-    StatusLabel.Text = "الحالة: جاهز"
+    StatusLabel.Text = "الحالة: جاهز (الإعدادات محمّلة)"
     StatusLabel.TextColor3 = Color3.fromRGB(216, 180, 254)
     StatusLabel.Font = Enum.Font.GothamMedium
     StatusLabel.TextSize = 11.5
@@ -656,6 +775,7 @@ local function buildMainHub()
             s.Color = state and Color3.fromRGB(255, 215, 0) or Color3.fromRGB(120, 60, 200)
             btn.Text = text .. (state and ": شغال ✅" or ": متوقف")
             onToggle(state)
+            saveConfig()
         end)
         return btn
     end
@@ -693,6 +813,7 @@ local function buildMainHub()
             local clamped = math.clamp(v, minV, maxV)
             setVal(clamped)
             input.Text = labelPrefix .. string.format(fmt or "%.1f", clamped)
+            saveConfig()
         end
         refresh(getVal())
         minus.MouseButton1Click:Connect(function() refresh(getVal() - step) end)
@@ -785,7 +906,10 @@ local function buildMainHub()
                 releaseInputClicks()
                 ActionLock.owner = nil
                 local curHRP = char:FindFirstChild("HumanoidRootPart")
-                if curHRP and CONFIG.ReturnOnDeath then CONFIG.SavedReturnCFrame = curHRP.CFrame end
+                if curHRP and CONFIG.ReturnOnDeath then
+                    CONFIG.SavedReturnCFrame = curHRP.CFrame
+                    saveConfig()
+                end
             end)
         end
     end
@@ -793,10 +917,10 @@ local function buildMainHub()
     if LocalPlayer.Character then task.spawn(hookCharacter, LocalPlayer.Character) end
     LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(hookCharacter, c) end)
 
-    addToggle(pMain, "الخلود (God Mode)", false, function(v) CONFIG.GodModeEnabled = v end)
+    addToggle(pMain, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
     addActionBtn(pMain, "✋ اختبار الضغط (تجربة)", function() task.spawn(runAutoWash) end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", false, function(v) autoWashEnabled = v end)
-    addToggle(pMain, "تحويل تلقائي بعد السيارة", true, function(v) CONFIG.AutoDepositAfterWash = v end)
+    addToggle(pMain, "تحويل تلقائي بعد السيارة", CONFIG.AutoDepositAfterWash, function(v) CONFIG.AutoDepositAfterWash = v end)
     addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
     addActionBtn(pMain, "📌 حفظ المكان", function()
         local hrp = getHRP()
@@ -804,6 +928,7 @@ local function buildMainHub()
             CONFIG.SavedPlaceCFrame = hrp.CFrame
             CONFIG.BankManualPos = hrp.Position
             CONFIG.SavedReturnCFrame = hrp.CFrame
+            saveConfig()
             StatusLabel.Text = "الحالة: تم حفظ المكان ✅"
         end
     end)
@@ -819,6 +944,12 @@ local function buildMainHub()
         end
     end)
     addActionBtn(pMain, "🏦 تحويل كامل + DEPOSIT الآن", function() task.spawn(function() runAutoBank(true) end) end)
+    addActionBtn(pMain, "💾 حفظ الإعدادات", function()
+        StatusLabel.Text = saveConfig() and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل حفظ الإعدادات"
+    end)
+    addActionBtn(pMain, "📂 تحميل الإعدادات", function()
+        StatusLabel.Text = loadConfig() and "الحالة: تم تحميل الإعدادات ✅" or "الحالة: لا يوجد حفظ سابق"
+    end)
     addStepper(pMain, "مدة الضغط: ", 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration, function() return CONFIG.HoldDuration end, function(v) CONFIG.HoldDuration = v end, "%.1fs")
     addToggle(pMain, "النزول تحت الأرض", false, function(v)
         undergroundEnabled = v
@@ -841,9 +972,9 @@ local function buildMainHub()
     addStepper(pCombat, "حجم FOV: ", 20, 40, 360, function() return CONFIG.AimFOV end, function(v) CONFIG.AimFOV = v end, "%.0f")
 
     addToggle(pESP, "تفعيل ESP القوي", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
-    addToggle(pESP, "ESP اللاعبين (Highlight)", true, function(v) CONFIG.PlayerESP = v end)
-    addToggle(pESP, "ESP السيارات", true, function(v) CONFIG.CarESP = v end)
-    addToggle(pESP, "خطوط التتبع (Tracers)", true, function(v) CONFIG.TracersEnabled = v end)
+    addToggle(pESP, "ESP اللاعبين (Highlight)", CONFIG.PlayerESP, function(v) CONFIG.PlayerESP = v end)
+    addToggle(pESP, "ESP السيارات", CONFIG.CarESP, function(v) CONFIG.CarESP = v end)
+    addToggle(pESP, "خطوط التتبع (Tracers)", CONFIG.TracersEnabled, function(v) CONFIG.TracersEnabled = v end)
 
     local function hopToServer(preferSolo)
         StatusLabel.Text = preferSolo and "الحالة: يبحث عن سيرفر فردي..." or "الحالة: يبحث عن سيرفر شبه فاضي..."
@@ -876,14 +1007,14 @@ local function buildMainHub()
     end)
     addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function() hopToServer(false) end)
 
-    addToggle(pPremium, "الخلود (God Mode)", false, function(v) CONFIG.GodModeEnabled = v end)
-    addToggle(pPremium, "العودة لنفس المكان بعد الموت", true, function(v) CONFIG.ReturnOnDeath = v end)
-    addToggle(pPremium, "حماية من التفنيش (Anti-Finish)", true, function(v) CONFIG.AntiFinishEnabled = v end)
-    addToggle(pPremium, "وضع الأمان (Anti-Ban)", true, function(v) CONFIG.SafeModeAntiBan = v end)
-    addToggle(pPremium, "فحص Remotes للبنك", false, function(v) CONFIG.AutoScanBankRemotes = v end)
-    addToggle(pPremium, "Team Check (تجاهل الفريق)", true, function(v) CONFIG.TeamCheck = v end)
-    addToggle(pPremium, "دائرة FOV للتصويب", true, function(v) CONFIG.ShowFOVCircle = v end)
-    addToggle(pPremium, "Anti-AFK", true, function(v) CONFIG.AntiAFK = v end)
+    addToggle(pPremium, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
+    addToggle(pPremium, "العودة لنفس المكان بعد الموت", CONFIG.ReturnOnDeath, function(v) CONFIG.ReturnOnDeath = v end)
+    addToggle(pPremium, "حماية من التفنيش (Anti-Finish)", CONFIG.AntiFinishEnabled, function(v) CONFIG.AntiFinishEnabled = v end)
+    addToggle(pPremium, "وضع الأمان (Anti-Ban)", CONFIG.SafeModeAntiBan, function(v) CONFIG.SafeModeAntiBan = v end)
+    addToggle(pPremium, "فحص Remotes للبنك", CONFIG.AutoScanBankRemotes, function(v) CONFIG.AutoScanBankRemotes = v end)
+    addToggle(pPremium, "Team Check (تجاهل الفريق)", CONFIG.TeamCheck, function(v) CONFIG.TeamCheck = v end)
+    addToggle(pPremium, "دائرة FOV للتصويب", CONFIG.ShowFOVCircle, function(v) CONFIG.ShowFOVCircle = v end)
+    addToggle(pPremium, "Anti-AFK", CONFIG.AntiAFK, function(v) CONFIG.AntiAFK = v end)
     addStepper(pPremium, "تأخير البنك (ث): ", 5, 10, 120, function() return CONFIG.BankInterval end, function(v) CONFIG.BankInterval = v end, "%.0fs")
 
     switchTab("main")
