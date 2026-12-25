@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Classic Hold + Save/TP + DualSense + Wall Aimbot + Squad/Loot/Heal ESP)
+-- A_1g | ALL-IN-ONE HUB (NO DUALSENSE + LOW-LAG ESP & AIMBOT)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -8,8 +8,6 @@ local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
@@ -36,9 +34,6 @@ local DEFAULT_CONFIG = {
 	MaxHoldDuration = 20.0,
 	WashButtonPos = Vector2.new(0.87, 0.62),
 	SavedPlaceCFrame = nil,
-	DualSensePos = { 0.5, -195, 0.68, -107 },
-	DualSenseLocked = false,
-	DualSenseVisible = true,
 
 	-- الأيم بوت ونقطة الإيم
 	AimbotEnabled = false,
@@ -52,10 +47,13 @@ local DEFAULT_CONFIG = {
 	ShowAimDot = true,
 	AimDotSnapToTarget = true,
 
-	-- ESP اللوت والهيل
+	-- ESP اللوت والهيل (مُحسّن للأداء)
 	LootESP = true,
 	HealESP = true,
-	LootDetectRadius = 260,
+	LootDetectRadius = 220,
+	MaxESPTags = 45,
+	ESPUpdateInterval = 0.55,
+	ESPRescanInterval = 5.0,
 	SquadAttributes = { "Team", "Squad", "Faction", "Crew", "Group", "Gang", "Syndicate" },
 	LootKeywords = { "loot", "crate", "case", "chest", "bag", "drop", "ammo", "gun", "weapon", "cash", "money", "coin", "diamond", "gem", "لوت", "صندوق" },
 	HealKeywords = { "med", "medi", "heal", "health", "bandage", "firstaid", "kit", "hp", "potion", "syringe", "هيل", "علاج", "اسعاف" },
@@ -63,7 +61,6 @@ local DEFAULT_CONFIG = {
 
 local CONFIG = table.clone(DEFAULT_CONFIG)
 CONFIG.WashButtonPos = Vector2.new(DEFAULT_CONFIG.WashButtonPos.X, DEFAULT_CONFIG.WashButtonPos.Y)
-CONFIG.DualSensePos = table.clone(DEFAULT_CONFIG.DualSensePos)
 CONFIG.SquadAttributes = table.clone(DEFAULT_CONFIG.SquadAttributes)
 CONFIG.LootKeywords = table.clone(DEFAULT_CONFIG.LootKeywords)
 CONFIG.HealKeywords = table.clone(DEFAULT_CONFIG.HealKeywords)
@@ -84,9 +81,6 @@ local function serializeConfig()
 		HoldDuration = CONFIG.HoldDuration,
 		WashButtonPos = { CONFIG.WashButtonPos.X, CONFIG.WashButtonPos.Y },
 		SavedPlaceCFrame = cframeToTable(CONFIG.SavedPlaceCFrame),
-		DualSensePos = CONFIG.DualSensePos,
-		DualSenseLocked = CONFIG.DualSenseLocked,
-		DualSenseVisible = CONFIG.DualSenseVisible,
 		AimbotEnabled = CONFIG.AimbotEnabled,
 		AimLockEnabled = CONFIG.AimLockEnabled,
 		AimTargetPart = CONFIG.AimTargetPart,
@@ -100,6 +94,7 @@ local function serializeConfig()
 		LootESP = CONFIG.LootESP,
 		HealESP = CONFIG.HealESP,
 		LootDetectRadius = CONFIG.LootDetectRadius,
+		MaxESPTags = CONFIG.MaxESPTags,
 	}
 end
 
@@ -116,9 +111,6 @@ local function applyConfigData(data)
 	end
 	local cf = tableToCFrame(data.SavedPlaceCFrame)
 	if cf then CONFIG.SavedPlaceCFrame = cf end
-	if type(data.DualSensePos) == "table" and #data.DualSensePos == 4 then CONFIG.DualSensePos = data.DualSensePos end
-	if type(data.DualSenseLocked) == "boolean" then CONFIG.DualSenseLocked = data.DualSenseLocked end
-	if type(data.DualSenseVisible) == "boolean" then CONFIG.DualSenseVisible = data.DualSenseVisible end
 	if type(data.AimbotEnabled) == "boolean" then CONFIG.AimbotEnabled = data.AimbotEnabled end
 	if type(data.AimLockEnabled) == "boolean" then CONFIG.AimLockEnabled = data.AimLockEnabled end
 	if data.AimTargetPart == "Head" or data.AimTargetPart == "HumanoidRootPart" then
@@ -134,6 +126,7 @@ local function applyConfigData(data)
 	if type(data.LootESP) == "boolean" then CONFIG.LootESP = data.LootESP end
 	if type(data.HealESP) == "boolean" then CONFIG.HealESP = data.HealESP end
 	if type(data.LootDetectRadius) == "number" then CONFIG.LootDetectRadius = math.clamp(data.LootDetectRadius, 50, 1200) end
+	if type(data.MaxESPTags) == "number" then CONFIG.MaxESPTags = math.clamp(math.floor(data.MaxESPTags), 10, 120) end
 	return true
 end
 
@@ -168,7 +161,7 @@ end
 
 loadConfig()
 
--- تنظيف النسخ السابقة
+-- تنظيف النسخ السابقة (بما فيها يد DualSense)
 for _, name in ipairs({ "A_1g_ClassicHoldHub", "A1g_DualSense_HUD", "A_1g_AimOverlay", "A_1g_LootHealESP" }) do
 	local oldGui = GuiParent:FindFirstChild(name) or CoreGui:FindFirstChild(name)
 	if oldGui then oldGui:Destroy() end
@@ -319,7 +312,7 @@ local function teleportToSavedPlace(statusCb)
 end
 
 -- ----------------------------------------------------------
--- فحص اللواء + الجدران + تصنيف اللوت والهيل
+-- فحص اللواء + الجدران (مع كاش خفيف) + كاش اللوت والهيل
 -- ----------------------------------------------------------
 local function matchesKeywords(str, list)
 	local s = tostring(str or ""):lower()
@@ -349,30 +342,37 @@ local function isSameSquadOrTeam(plr)
 	return false
 end
 
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local wallCache = {}
 local function hasClearLineOfSight(targetPart, targetCharacter)
 	if not CONFIG.WallCheck then return true end
+	local now = os.clock()
+	local cached = wallCache[targetCharacter]
+	if cached and (now - cached.t) < 0.045 then
+		return cached.visible
+	end
+
 	local origin = Camera.CFrame.Position
 	local delta = targetPart.Position - origin
 	local dist = delta.Magnitude
 	if dist <= 0.5 then return true end
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
 	local ignoreList = {}
 	if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
 	if targetCharacter then table.insert(ignoreList, targetCharacter) end
-	params.FilterDescendantsInstances = ignoreList
-	params.IgnoreWater = true
+	rayParams.FilterDescendantsInstances = ignoreList
 
-	local hit = Workspace:Raycast(origin, delta.Unit * dist, params)
-	if not hit then return true end
-	if targetCharacter and hit.Instance:IsDescendantOf(targetCharacter) then
-		return true
-	end
-	return false
+	local hit = Workspace:Raycast(origin, delta.Unit * dist, rayParams)
+	local visible = (not hit) or (targetCharacter ~= nil and hit.Instance:IsDescendantOf(targetCharacter))
+	wallCache[targetCharacter] = { visible = visible, t = now }
+	return visible
 end
 
 local function getItemAnchor(obj)
+	if not obj or not obj.Parent then return nil end
 	if obj:IsA("BasePart") then return obj end
 	if obj:IsA("Model") then
 		return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
@@ -389,6 +389,38 @@ local function classifyLootOrHeal(obj)
 	if matchesKeywords(obj.Name, CONFIG.LootKeywords) or obj:IsA("Tool") then return "loot" end
 	return nil
 end
+
+local trackedItems = {} -- [obj] = { kind = "loot"|"heal", anchor = BasePart|nil, name = string }
+
+local function tryTrackItem(obj)
+	if trackedItems[obj] then return end
+	local kind = classifyLootOrHeal(obj)
+	if not kind then return end
+	trackedItems[obj] = {
+		kind = kind,
+		anchor = getItemAnchor(obj),
+		name = obj.Name,
+	}
+end
+
+local function rescanTrackedItems()
+	table.clear(trackedItems)
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		tryTrackItem(obj)
+	end
+end
+
+Workspace.DescendantAdded:Connect(function(obj)
+	if obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool") then
+		tryTrackItem(obj)
+	end
+end)
+
+Workspace.DescendantRemoving:Connect(function(obj)
+	trackedItems[obj] = nil
+end)
+
+task.spawn(rescanTrackedItems)
 
 -- ----------------------------------------------------------
 -- لوحة التحكم (تبويبات: الرئيسية + Aimbot + ESP + الإعدادات)
@@ -662,14 +694,16 @@ local refreshSmooth = addStepper(pAim, "النعومة: ", 0.04, 0.04, 1.0, func
 local _, syncLootESP = addToggle(pESP, "ESP اللوت (صناديق/أدوات)", CONFIG.LootESP, function(v) CONFIG.LootESP = v end)
 local _, syncHealESP = addToggle(pESP, "ESP الهيل (علاج/إسعاف)", CONFIG.HealESP, function(v) CONFIG.HealESP = v end)
 local refreshLootDist = addStepper(pESP, "مدى ESP: ", 50, 50, 1200, function() return CONFIG.LootDetectRadius end, function(v) CONFIG.LootDetectRadius = v end, "%.0f studs")
+local refreshMaxTags = addStepper(pESP, "حد العلامات: ", 5, 10, 120, function() return CONFIG.MaxESPTags end, function(v) CONFIG.MaxESPTags = math.floor(v) end, "%.0f")
+addBtn(pESP, "🔄 تحديث كاش اللوت الآن", Color3.fromRGB(36, 24, 58), function()
+	task.spawn(rescanTrackedItems)
+	hubStatus.Text = "الحالة: تم تحديث الكاش ✅"
+end)
 
 -- تبويب الإعدادات
 local refreshHold = addStepper(pCfg, "مدة الضغط: ", 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration, function() return CONFIG.HoldDuration end, function(v) CONFIG.HoldDuration = v end, "%.1fs")
 local refreshWashX = addStepper(pCfg, "زر الغسيل X: ", 0.02, 0.05, 0.95, function() return CONFIG.WashButtonPos.X end, function(v) CONFIG.WashButtonPos = Vector2.new(v, CONFIG.WashButtonPos.Y) end, "%.2f")
 local refreshWashY = addStepper(pCfg, "زر الغسيل Y: ", 0.02, 0.15, 0.95, function() return CONFIG.WashButtonPos.Y end, function(v) CONFIG.WashButtonPos = Vector2.new(CONFIG.WashButtonPos.X, v) end, "%.2f")
-
-local _, syncDsVis = addToggle(pCfg, "إظهار DualSense", CONFIG.DualSenseVisible, function(v) CONFIG.DualSenseVisible = v end)
-local _, syncDsLock = addToggle(pCfg, "قفل مكان DualSense", CONFIG.DualSenseLocked, function(v) CONFIG.DualSenseLocked = v end)
 
 addBtn(pCfg, "💾 حفظ الإعدادات", Color3.fromRGB(34, 52, 42), function()
 	hubStatus.Text = saveConfig() and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل الحفظ"
@@ -681,8 +715,7 @@ addBtn(pCfg, "📂 تحميل الإعدادات", Color3.fromRGB(34, 42, 62), f
 	syncTeam(CONFIG.TeamCheck); syncFovCircle(CONFIG.ShowFOVCircle)
 	syncAimDot(CONFIG.ShowAimDot); syncDotSnap(CONFIG.AimDotSnapToTarget)
 	syncLootESP(CONFIG.LootESP); syncHealESP(CONFIG.HealESP)
-	syncDsVis(CONFIG.DualSenseVisible); syncDsLock(CONFIG.DualSenseLocked)
-	refreshFov(); refreshSmooth(); refreshLootDist(); refreshHold(); refreshWashX(); refreshWashY()
+	refreshFov(); refreshSmooth(); refreshLootDist(); refreshMaxTags(); refreshHold(); refreshWashX(); refreshWashY()
 	hubStatus.Text = "الحالة: تم تحميل الإعدادات ✅"
 end)
 addBtn(pCfg, "↩️ إعادة ضبط المصنع", Color3.fromRGB(68, 22, 34), function()
@@ -728,7 +761,7 @@ dotStroke.Thickness = 1.5
 
 local function getClosestTargetPart()
 	local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
-	local bestPart, bestScreenPos, bestDist = nil, center, CONFIG.AimFOV
+	local candidates = {}
 
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr == LocalPlayer or isSameSquadOrTeam(plr) then continue end
@@ -739,284 +772,116 @@ local function getClosestTargetPart()
 		local part = char:FindFirstChild(CONFIG.AimTargetPart) or char:FindFirstChild("HumanoidRootPart")
 		if hum and hum.Health > 0 and part then
 			local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
-			if onScreen then
+			if onScreen and sp.Z > 0 then
 				local sp2 = Vector2.new(sp.X, sp.Y)
 				local d = (sp2 - center).Magnitude
-				if d < bestDist and hasClearLineOfSight(part, char) then
-					bestDist = d
-					bestPart = part
-					bestScreenPos = sp2
+				if d < CONFIG.AimFOV then
+					table.insert(candidates, { part = part, char = char, pos = sp2, dist = d })
 				end
 			end
 		end
 	end
-	return bestPart, bestScreenPos
-end
 
--- ----------------------------------------------------------
--- A_1g DualSense Overlay (Delta-Ready + Drag/Lock + Live Input)
--- ----------------------------------------------------------
-local gui = Instance.new("ScreenGui")
-gui.Name = "A1g_DualSense_HUD"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = GuiParent
-
-local body = Instance.new("Frame")
-body.Name = "DualSenseBody"
-body.Size = UDim2.fromOffset(390, 215)
-body.Position = UDim2.new(CONFIG.DualSensePos[1], CONFIG.DualSensePos[2], CONFIG.DualSensePos[3], CONFIG.DualSensePos[4])
-body.Visible = CONFIG.DualSenseVisible
-body.BackgroundColor3 = Color3.fromRGB(238, 241, 246)
-body.BorderSizePixel = 0
-body.Active = true
-body.Parent = gui
-Instance.new("UICorner", body).CornerRadius = UDim.new(0, 56)
-
-local bodyStroke = Instance.new("UIStroke")
-bodyStroke.Color = CONFIG.DualSenseLocked and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(28, 30, 38)
-bodyStroke.Thickness = 3
-bodyStroke.Parent = body
-
-local function makeGrip(xPos)
-	local grip = Instance.new("Frame")
-	grip.Size = UDim2.fromOffset(92, 130)
-	grip.Position = UDim2.fromOffset(xPos, 92)
-	grip.BackgroundColor3 = Color3.fromRGB(238, 241, 246)
-	grip.BorderSizePixel = 0
-	grip.ZIndex = 1
-	grip.Parent = body
-	Instance.new("UICorner", grip).CornerRadius = UDim.new(0, 44)
-
-	local inner = Instance.new("Frame")
-	inner.Size = UDim2.fromOffset(58, 108)
-	inner.Position = UDim2.fromOffset(17, 16)
-	inner.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-	inner.BorderSizePixel = 0
-	inner.Parent = grip
-	Instance.new("UICorner", inner).CornerRadius = UDim.new(0, 32)
-end
-
-makeGrip(18)
-makeGrip(280)
-
-local centerBlack = Instance.new("Frame")
-centerBlack.Size = UDim2.fromOffset(230, 128)
-centerBlack.Position = UDim2.fromOffset(80, 34)
-centerBlack.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-centerBlack.BorderSizePixel = 0
-centerBlack.ZIndex = 2
-centerBlack.Parent = body
-Instance.new("UICorner", centerBlack).CornerRadius = UDim.new(0, 26)
-
-local touchPad = Instance.new("Frame")
-touchPad.Size = UDim2.fromOffset(156, 76)
-touchPad.Position = UDim2.fromOffset(117, 4)
-touchPad.BackgroundColor3 = Color3.fromRGB(232, 235, 242)
-touchPad.BorderSizePixel = 0
-touchPad.ZIndex = 4
-touchPad.Parent = body
-Instance.new("UICorner", touchPad).CornerRadius = UDim.new(0, 16)
-
-local function makeLightStrip(x)
-	local strip = Instance.new("Frame")
-	strip.Size = UDim2.fromOffset(5, 58)
-	strip.Position = UDim2.fromOffset(x, 12)
-	strip.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
-	strip.BorderSizePixel = 0
-	strip.ZIndex = 5
-	strip.Parent = body
-	Instance.new("UICorner", strip).CornerRadius = UDim.new(1, 0)
-end
-
-makeLightStrip(110)
-makeLightStrip(275)
-
-local dragHandle = Instance.new("TextButton")
-dragHandle.Size = UDim2.fromOffset(96, 22)
-dragHandle.Position = UDim2.new(0.5, -48, 0, -26)
-dragHandle.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-dragHandle.Text = CONFIG.DualSenseLocked and "مثبّت" or "سحب: مفعل"
-dragHandle.TextColor3 = Color3.fromRGB(250, 204, 21)
-dragHandle.Font = Enum.Font.GothamBold
-dragHandle.TextSize = 10
-dragHandle.ZIndex = 10
-dragHandle.Parent = body
-Instance.new("UICorner", dragHandle).CornerRadius = UDim.new(0, 8)
-
-local lockBtn = Instance.new("TextButton")
-lockBtn.Size = UDim2.fromOffset(52, 22)
-lockBtn.Position = UDim2.new(0.5, 54, 0, -26)
-lockBtn.BackgroundColor3 = Color3.fromRGB(45, 28, 76)
-lockBtn.Text = CONFIG.DualSenseLocked and "مقفل" or "قفل"
-lockBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-lockBtn.Font = Enum.Font.GothamBold
-lockBtn.TextSize = 10
-lockBtn.ZIndex = 10
-lockBtn.Parent = body
-Instance.new("UICorner", lockBtn).CornerRadius = UDim.new(0, 8)
-
-lockBtn.MouseButton1Click:Connect(function()
-	CONFIG.DualSenseLocked = not CONFIG.DualSenseLocked
-	lockBtn.Text = CONFIG.DualSenseLocked and "مقفل" or "قفل"
-	dragHandle.Text = CONFIG.DualSenseLocked and "مثبّت" or "سحب: مفعل"
-	bodyStroke.Color = CONFIG.DualSenseLocked and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(28, 30, 38)
-	syncDsLock(CONFIG.DualSenseLocked)
-	saveConfig()
-end)
-
-local dragging, dragStart, startPos = false, nil, nil
-local function beginDrag(input)
-	if CONFIG.DualSenseLocked then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		dragStart = input.Position
-		startPos = body.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-				CONFIG.DualSensePos = { body.Position.X.Scale, body.Position.X.Offset, body.Position.Y.Scale, body.Position.Y.Offset }
-				saveConfig()
-			end
-		end)
-	end
-end
-dragHandle.InputBegan:Connect(beginDrag)
-touchPad.InputBegan:Connect(beginDrag)
-
-UserInputService.InputChanged:Connect(function(input)
-	if dragging and not CONFIG.DualSenseLocked and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		body.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-	end
-end)
-
-local buttons = {}
-local function setPressed(name, active)
-	local item = buttons[name]
-	if not item then return end
-	TweenService:Create(item.btn, TweenInfo.new(0.07), {
-		BackgroundColor3 = active and item.glow or item.baseBg,
-		TextColor3 = active and Color3.fromRGB(12, 12, 16) or item.baseFg,
-	}):Play()
-	item.stroke.Thickness = active and 3.5 or 1.5
-	local scale = item.btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", item.btn)
-	TweenService:Create(scale, TweenInfo.new(0.07), { Scale = active and 1.14 or 1 }):Play()
-end
-
-local function createBtn(name, label, pos, size, radius, glowColor, isStick)
-	local b = Instance.new("TextButton")
-	b.Name = name; b.Text = label; b.Position = pos; b.Size = size
-	b.BackgroundColor3 = isStick and Color3.fromRGB(16, 18, 24) or Color3.fromRGB(225, 229, 236)
-	b.TextColor3 = isStick and Color3.fromRGB(160, 165, 178) or Color3.fromRGB(24, 26, 32)
-	b.Font = Enum.Font.GothamBold; b.TextSize = isStick and 10 or 14; b.AutoButtonColor = false; b.ZIndex = 7; b.Parent = body
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, radius or 999)
-	local s = Instance.new("UIStroke", b)
-	s.Color = isStick and Color3.fromRGB(68, 72, 86) or Color3.fromRGB(145, 152, 166)
-	s.Thickness = isStick and 3 or 1.5
-
-	buttons[name] = { btn = b, stroke = s, glow = glowColor or Color3.fromRGB(168, 85, 247), baseBg = b.BackgroundColor3, baseFg = b.TextColor3 }
-	b.InputBegan:Connect(function(inp) if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then setPressed(name, true) end end)
-	b.InputEnded:Connect(function(inp) if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then setPressed(name, false) end end)
-	return b
-end
-
-createBtn("L1", "L1", UDim2.fromOffset(48, 12), UDim2.fromOffset(54, 18), 8, Color3.fromRGB(168, 85, 247))
-createBtn("R1", "R1", UDim2.fromOffset(288, 12), UDim2.fromOffset(54, 18), 8, Color3.fromRGB(168, 85, 247))
-createBtn("DPadUp", "▲", UDim2.fromOffset(66, 42), UDim2.fromOffset(26, 26), 6, Color3.fromRGB(250, 204, 21))
-createBtn("DPadDown", "▼", UDim2.fromOffset(66, 94), UDim2.fromOffset(26, 26), 6, Color3.fromRGB(250, 204, 21))
-createBtn("DPadLeft", "◄", UDim2.fromOffset(40, 68), UDim2.fromOffset(26, 26), 6, Color3.fromRGB(250, 204, 21))
-createBtn("DPadRight", "►", UDim2.fromOffset(92, 68), UDim2.fromOffset(26, 26), 6, Color3.fromRGB(250, 204, 21))
-createBtn("Triangle", "△", UDim2.fromOffset(308, 42), UDim2.fromOffset(28, 28), 999, Color3.fromRGB(52, 211, 153))
-createBtn("Cross", "✕", UDim2.fromOffset(308, 96), UDim2.fromOffset(28, 28), 999, Color3.fromRGB(96, 165, 250))
-createBtn("Square", "□", UDim2.fromOffset(280, 69), UDim2.fromOffset(28, 28), 999, Color3.fromRGB(244, 114, 182))
-createBtn("Circle", "○", UDim2.fromOffset(336, 69), UDim2.fromOffset(28, 28), 999, Color3.fromRGB(248, 113, 113))
-
-local stickL = createBtn("StickL", "L3", UDim2.fromOffset(124, 96), UDim2.fromOffset(48, 48), 999, Color3.fromRGB(168, 85, 247), true)
-local stickR = createBtn("StickR", "R3", UDim2.fromOffset(218, 96), UDim2.fromOffset(48, 48), 999, Color3.fromRGB(168, 85, 247), true)
-local stickBaseL, stickBaseR = stickL.Position, stickR.Position
-
-local keyMap = {
-	[Enum.KeyCode.ButtonA] = "Cross", [Enum.KeyCode.ButtonB] = "Circle", [Enum.KeyCode.ButtonX] = "Square", [Enum.KeyCode.ButtonY] = "Triangle",
-	[Enum.KeyCode.ButtonL1] = "L1", [Enum.KeyCode.ButtonR1] = "R1", [Enum.KeyCode.ButtonL3] = "StickL", [Enum.KeyCode.ButtonR3] = "StickR",
-	[Enum.KeyCode.DPadUp] = "DPadUp", [Enum.KeyCode.DPadDown] = "DPadDown", [Enum.KeyCode.DPadLeft] = "DPadLeft", [Enum.KeyCode.DPadRight] = "DPadRight",
-	[Enum.KeyCode.Space] = "Cross", [Enum.KeyCode.E] = "Square", [Enum.KeyCode.R] = "Circle", [Enum.KeyCode.Q] = "Triangle",
-}
-
-UserInputService.InputBegan:Connect(function(input) local k = keyMap[input.KeyCode]; if k then setPressed(k, true) end end)
-UserInputService.InputEnded:Connect(function(input) local k = keyMap[input.KeyCode]; if k then setPressed(k, false) end end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Gamepad1 then
-		if input.KeyCode == Enum.KeyCode.Thumbstick1 then
-			local v = input.Position
-			stickL.Position = UDim2.fromOffset(stickBaseL.X.Offset + v.X * 10, stickBaseL.Y.Offset - v.Y * 10)
-			setPressed("StickL", v.Magnitude > 0.25)
-		elseif input.KeyCode == Enum.KeyCode.Thumbstick2 then
-			local v = input.Position
-			stickR.Position = UDim2.fromOffset(stickBaseR.X.Offset + v.X * 10, stickBaseR.Y.Offset - v.Y * 10)
-			setPressed("StickR", v.Magnitude > 0.25)
+	table.sort(candidates, function(a, b) return a.dist < b.dist end)
+	for i = 1, math.min(#candidates, 3) do
+		local c = candidates[i]
+		if hasClearLineOfSight(c.part, c.char) then
+			return c.part, c.pos
 		end
 	end
-end)
+	return nil, center
+end
 
--- تحديث ESP اللوت والهيل
+-- ----------------------------------------------------------
+-- إعادة استخدام علامات ESP لتقليل اللاق
+-- ----------------------------------------------------------
+local tagPool = {}
+
+local function acquireTag(idx)
+	local bb = tagPool[idx]
+	if bb and bb.Parent == espFolder then return bb end
+
+	bb = Instance.new("BillboardGui")
+	bb.Name = "LH_Pool_" .. tostring(idx)
+	bb.Size = UDim2.fromOffset(162, 26)
+	bb.StudsOffset = Vector3.new(0, 2.2, 0)
+	bb.AlwaysOnTop = true
+	bb.Enabled = false
+	bb.Parent = espFolder
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "Lbl"
+	lbl.Size = UDim2.fromScale(1, 1)
+	lbl.BackgroundTransparency = 0.24
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 10.5
+	lbl.Parent = bb
+	Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 7)
+
+	tagPool[idx] = bb
+	return bb
+end
+
 task.spawn(function()
-	while task.wait(0.75) do
+	local lastRescan = os.clock()
+	while task.wait(CONFIG.ESPUpdateInterval) do
+		if os.clock() - lastRescan >= CONFIG.ESPRescanInterval then
+			lastRescan = os.clock()
+			rescanTrackedItems()
+		end
+
 		if not CONFIG.LootESP and not CONFIG.HealESP then
-			espFolder:ClearAllChildren()
+			for _, bb in ipairs(tagPool) do bb.Enabled = false end
 			continue
 		end
 
 		local hrp = getHRP()
 		if not hrp then continue end
 
-		local active = {}
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			local kind = classifyLootOrHeal(obj)
-			if not kind then continue end
-			if kind == "loot" and not CONFIG.LootESP then continue end
-			if kind == "heal" and not CONFIG.HealESP then continue end
+		local maxR2 = CONFIG.LootDetectRadius * CONFIG.LootDetectRadius
+		local nearby = {}
 
-			local anchor = getItemAnchor(obj)
+		for obj, info in pairs(trackedItems) do
+			if not obj or not obj.Parent then
+				trackedItems[obj] = nil
+				continue
+			end
+			if info.kind == "loot" and not CONFIG.LootESP then continue end
+			if info.kind == "heal" and not CONFIG.HealESP then continue end
+
+			local anchor = info.anchor
+			if not anchor or not anchor.Parent then
+				anchor = getItemAnchor(obj)
+				info.anchor = anchor
+			end
 			if not anchor then continue end
 
-			local dist = (anchor.Position - hrp.Position).Magnitude
-			if dist > CONFIG.LootDetectRadius then continue end
-
-			local key = "LH_" .. tostring(obj:GetDebugId())
-			active[key] = true
-
-			local bb = espFolder:FindFirstChild(key)
-			if not bb then
-				bb = Instance.new("BillboardGui")
-				bb.Name = key
-				bb.Adornee = anchor
-				bb.Size = UDim2.fromOffset(165, 28)
-				bb.StudsOffset = Vector3.new(0, 2.4, 0)
-				bb.AlwaysOnTop = true
-				bb.Parent = espFolder
-
-				local lbl = Instance.new("TextLabel")
-				lbl.Name = "Lbl"
-				lbl.Size = UDim2.fromScale(1, 1)
-				lbl.BackgroundColor3 = kind == "heal" and Color3.fromRGB(16, 48, 32) or Color3.fromRGB(42, 30, 12)
-				lbl.BackgroundTransparency = 0.22
-				lbl.TextColor3 = kind == "heal" and Color3.fromRGB(110, 255, 180) or Color3.fromRGB(250, 204, 21)
-				lbl.Font = Enum.Font.GothamBold
-				lbl.TextSize = 10.5
-				lbl.Parent = bb
-				Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 7)
-			end
-
-			local lbl = bb:FindFirstChild("Lbl")
-			if lbl then
-				lbl.Text = string.format("%s %s | %dm", kind == "heal" and "🩺" or "📦", obj.Name, math.floor(dist))
+			local delta = anchor.Position - hrp.Position
+			local d2 = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
+			if d2 <= maxR2 then
+				table.insert(nearby, { info = info, anchor = anchor, dist = math.sqrt(d2) })
 			end
 		end
 
-		for _, child in ipairs(espFolder:GetChildren()) do
-			if not active[child.Name] then child:Destroy() end
+		table.sort(nearby, function(a, b) return a.dist < b.dist end)
+
+		local shown = math.min(#nearby, CONFIG.MaxESPTags)
+		for i = 1, shown do
+			local entry = nearby[i]
+			local bb = acquireTag(i)
+			local lbl = bb:FindFirstChild("Lbl")
+			bb.Adornee = entry.anchor
+			bb.Enabled = true
+			if lbl then
+				local isHeal = entry.info.kind == "heal"
+				lbl.BackgroundColor3 = isHeal and Color3.fromRGB(16, 48, 32) or Color3.fromRGB(42, 30, 12)
+				lbl.TextColor3 = isHeal and Color3.fromRGB(110, 255, 180) or Color3.fromRGB(250, 204, 21)
+				lbl.Text = string.format("%s %s | %dm", isHeal and "🩺" or "📦", entry.info.name, math.floor(entry.dist))
+			end
+		end
+
+		for i = shown + 1, #tagPool do
+			tagPool[i].Enabled = false
 		end
 	end
 end)
@@ -1044,11 +909,4 @@ RunService.RenderStepped:Connect(function()
 		local goalCF = CFrame.new(Camera.CFrame.Position, target.Position)
 		Camera.CFrame = CONFIG.AimLockEnabled and goalCF or Camera.CFrame:Lerp(goalCF, CONFIG.AimSmoothness)
 	end
-end)
-
-RunService.Heartbeat:Connect(function()
-	body.Visible = CONFIG.DualSenseVisible
-	bodyStroke.Color = CONFIG.DualSenseLocked and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(28, 30, 38)
-	lockBtn.Text = CONFIG.DualSenseLocked and "مقفل" or "قفل"
-	dragHandle.Text = CONFIG.DualSenseLocked and "مثبّت" or "سحب: مفعل"
 end)
