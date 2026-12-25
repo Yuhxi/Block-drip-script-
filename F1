@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Full Merged + Fixed HOLD TO WASH)
+-- A_1g | ALL-IN-ONE HUB (Fixed Repeat Wash + Single Wash Option)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -32,7 +32,7 @@ local CONFIG = {
     HoldDuration = 6.5,
     MinHoldDuration = 1.0,
     MaxHoldDuration = 20.0,
-    WashButtonPos = Vector2.new(0.90, 0.61),
+    WashButtonPos = Vector2.new(0.87, 0.62),
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
 
     -- البنك والمشي التلقائي
@@ -310,7 +310,7 @@ local function forceReleaseAllInputs()
 end
 
 local function acquireLock(owner)
-    if ActionLock.owner ~= nil and (os.clock() - ActionLock.startedAt > 35) then
+    if ActionLock.owner ~= nil and (os.clock() - ActionLock.startedAt > 25) then
         forceReleaseAllInputs()
     end
     if ActionLock.owner ~= nil then return false end
@@ -338,69 +338,42 @@ local function clickGuiButton(btn)
     return fired
 end
 
-local function findHoldToWashButton()
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not pg then return nil end
-    for _, obj in ipairs(pg:GetDescendants()) do
-        if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
-            local txt = (obj:IsA("TextButton") and obj.Text or "") .. " " .. obj.Name
-            for _, d in ipairs(obj:GetDescendants()) do
-                if d:IsA("TextLabel") then txt = txt .. " " .. d.Text end
-            end
-            local low = txt:lower()
-            if low:find("hold") or low:find("wash") or low:find("clean") then
-                return obj
-            end
-        end
-    end
-    return nil
-end
-
 local function holdWashButton(duration)
     local vp = Camera.ViewportSize
-    local btn = findHoldToWashButton()
     local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
+    if not isSafeScreenPoint(x, y, false) then return end
 
-    if btn and btn.AbsoluteSize.X > 4 and btn.AbsoluteSize.Y > 4 then
-        x = btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5
-        y = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5
-        if firesignal then
-            pcall(function()
-                if btn.InputBegan then firesignal(btn.InputBegan, { UserInputType = Enum.UserInputType.Touch }) end
-                if btn.MouseButton1Down then firesignal(btn.MouseButton1Down, x, y) end
-            end)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local touchedGui = false
+    if pg then
+        for _, obj in ipairs(pg:GetDescendants()) do
+            if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
+                local p, s = obj.AbsolutePosition, obj.AbsoluteSize
+                if x >= p.X - 24 and x <= p.X + s.X + 24 and y >= p.Y - 24 and y <= p.Y + s.Y + 24 then
+                    if firesignal and obj.MouseButton1Down then
+                        pcall(function() firesignal(obj.MouseButton1Down); touchedGui = true end)
+                    end
+                end
+            end
         end
     end
 
-    pcall(function()
-        if VirtualInputManager.SendTouchEvent then
-            VirtualInputManager:SendTouchEvent(101, Enum.UserInputState.Begin, x, y)
-        end
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-    end)
-
+    sendTouchOrClick(x, y, true, 101, false)
     local t0 = os.clock()
     while os.clock() - t0 < duration do
-        pcall(function()
-            if VirtualInputManager.SendTouchEvent then
-                VirtualInputManager:SendTouchEvent(101, Enum.UserInputState.Change, x, y)
-            end
-            local char = getChar()
-            local tool = char and char:FindFirstChildOfClass("Tool")
-            if tool then tool:Activate() end
-        end)
-        task.wait(0.2)
+        local tool = getChar() and getChar():FindFirstChildOfClass("Tool")
+        if tool then pcall(function() tool:Activate() end) end
+        task.wait(0.22)
     end
+    sendTouchOrClick(x, y, false, 101, false)
 
-    pcall(function()
-        if VirtualInputManager.SendTouchEvent then
-            VirtualInputManager:SendTouchEvent(101, Enum.UserInputState.End, x, y)
+    if touchedGui and pg then
+        for _, obj in ipairs(pg:GetDescendants()) do
+            if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and firesignal and obj.MouseButton1Up then
+                pcall(function() firesignal(obj.MouseButton1Up) end)
+            end
         end
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-        if btn and firesignal and btn.MouseButton1Up then
-            firesignal(btn.MouseButton1Up, x, y)
-        end
-    end)
+    end
 end
 
 local function getHandCashAmount()
@@ -640,7 +613,7 @@ local function buildMainHub()
     Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 14)
 
     local Title = Instance.new("TextLabel"); Title.Size = UDim2.new(1, -46, 1, 0); Title.Position = UDim2.new(0, 10, 0, 0); Title.BackgroundTransparency = 1
-    Title.Text = "⚡ A_1g | ALL-WAYS HUB"; Title.TextColor3 = Color3.fromRGB(255, 215, 0); Title.TextXAlignment = Enum.TextXAlignment.Left; Title.Font = Enum.Font.GothamBold; Title.TextSize = 13; Title.Parent = Header
+    Title.Text = "⚡ A_1g | WASH & BANK HUB"; Title.TextColor3 = Color3.fromRGB(255, 215, 0); Title.TextXAlignment = Enum.TextXAlignment.Left; Title.Font = Enum.Font.GothamBold; Title.TextSize = 13; Title.Parent = Header
 
     local minimized = false
     local MiniBtn = Instance.new("TextButton"); MiniBtn.Size = UDim2.new(0, 32, 0, 28); MiniBtn.Position = UDim2.new(1, -39, 0, 7); MiniBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
@@ -729,6 +702,7 @@ local function buildMainHub()
 
     local espEnabled, autoWashEnabled, autoBankEnabled, undergroundEnabled = false, CONFIG.AutoWashOnArrive, false, false
     local anchorCFrame = nil
+    local lastWashTriggerClock = 0
 
     local function runAutoBank(force)
         if force then forceReleaseAllInputs() end
@@ -743,7 +717,7 @@ local function buildMainHub()
         local bankPos = findNearestBankTarget()
         if bankPos then walkToPosition(bankPos, function(msg) StatusLabel.Text = msg end) end
 
-        StatusLabel.Text = "الحالة: يحول الكل (جميع الطرق)..."
+        StatusLabel.Text = "الحالة: يحول الكل..."
         local amount = getHandCashAmount()
         local okAny = false
 
@@ -765,30 +739,22 @@ local function buildMainHub()
             if hrp then anchorCFrame = hrp.CFrame end
             setCharacterNoclip(true)
         end
-        StatusLabel.Text = okAny and "الحالة: تم التحويل ✅" or "الحالة: تم المحاولة (تحقق من البنك)"
+        StatusLabel.Text = okAny and "الحالة: تم التحويل ✅" or "الحالة: تم المحاولة"
     end
 
-    local holdingWash = false
-    local function runWashHold()
-        if holdingWash then
-            forceReleaseAllInputs()
-            holdingWash = false
-            StatusLabel.Text = "الحالة: تم فك الضغط"
-            return
-        end
+    local function runWashCycle()
         forceReleaseAllInputs()
         if not acquireLock("wash") then return end
-        holdingWash = true
+        lastWashTriggerClock = os.clock()
         StatusLabel.Text = string.format("الحالة: ضغط غسيل (%.1fs)...", CONFIG.HoldDuration)
 
-        local ok, err = pcall(function()
+        local ok = pcall(function()
             holdWashButton(CONFIG.HoldDuration)
         end)
 
-        holdingWash = false
         ActionLock.lastWashEnd = os.clock()
         forceReleaseAllInputs()
-        StatusLabel.Text = ok and "الحالة: خلصت السيارة" or ("الحالة: خطأ " .. tostring(err))
+        StatusLabel.Text = ok and "الحالة: خلصت السيارة" or "الحالة: أعيد الضبط"
 
         if ok and CONFIG.AutoDepositAfterWash then
             task.wait(0.35)
@@ -806,7 +772,6 @@ local function buildMainHub()
         end
         if hum then
             hum.Died:Connect(function()
-                holdingWash = false
                 forceReleaseAllInputs()
                 local curHRP = char:FindFirstChild("HumanoidRootPart")
                 if curHRP and CONFIG.ReturnOnDeath then CONFIG.SavedReturnCFrame = curHRP.CFrame; saveConfig() end
@@ -818,7 +783,6 @@ local function buildMainHub()
     LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(hookCharacter, c) end)
 
     addToggle(pMain, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
-    addActionBtn(pMain, "✋ ضغط الغسيل", function() task.spawn(runWashHold) end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", autoWashEnabled, function(v) autoWashEnabled = v; CONFIG.AutoWashOnArrive = v end)
     addToggle(pMain, "تحويل تلقائي بعد السيارة", CONFIG.AutoDepositAfterWash, function(v) CONFIG.AutoDepositAfterWash = v end)
     addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
@@ -943,7 +907,13 @@ local function buildMainHub()
             end
             for _, tag in ipairs(TagFolder:GetChildren()) do if not espEnabled or not activeTags[tag.Name] then tag:Destroy() end end
             for _, hl in ipairs(HighlightFolder:GetChildren()) do if not espEnabled or not activeHL[hl.Name] then hl:Destroy() end end
-            if autoWashEnabled and nearestCarDist <= CONFIG.WashTriggerRadius and ActionLock.owner == nil then task.spawn(runWashHold) end
+            if autoWashEnabled
+                and nearestCarDist <= CONFIG.WashTriggerRadius
+                and ActionLock.owner == nil
+                and (os.clock() - lastWashTriggerClock >= CONFIG.HoldDuration + 1.5)
+            then
+                task.spawn(runWashCycle)
+            end
         end
     end)
 
