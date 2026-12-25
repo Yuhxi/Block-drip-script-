@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Fixed Touch Hold + Respawn Return + Guard)
+-- A_1g | ALL-IN-ONE HUB (Full Deposit + HOLD TO WASH + God Mode)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -32,7 +32,7 @@ local CONFIG = {
     HoldDuration = 6.5,
     MinHoldDuration = 1.0,
     MaxHoldDuration = 20.0,
-    WashButtonPos = Vector2.new(0.87, 0.61),
+    WashButtonPos = Vector2.new(0.87, 0.62), -- مطابق لزر HOLD TO WASH
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
 
     -- البنك والمشي التلقائي
@@ -43,14 +43,17 @@ local CONFIG = {
     WashCooldownAfterBank = 2.5,
     BankManualPos = nil,
     BankButtonPos = Vector2.new(0.50, 0.80),
-    DepositButtonPos = Vector2.new(0.53, 0.60),
+    DepositButtonPos = Vector2.new(0.59, 0.70), -- مطابق لزر DEPOSIT في النافذة
+    SliderStartPos = Vector2.new(0.35, 0.59),
+    SliderEndPos = Vector2.new(0.66, 0.59),
     BankKeywords = { "bank", "deposit", "atm", "transfer", "teller", "بنك", "ايداع", "إيداع", "تحويل" },
     BankRemotePath = "",
-    AutoScanBankRemotes = false, -- افتراضياً معطّل لتقليل مخاطر الرصد
+    AutoScanBankRemotes = false,
     DepositFullAmount = true,
     PhaseThroughWallsToBank = true,
 
-    -- العودة بعد الموت + حماية التفنيش
+    -- الخلود + العودة + حماية التفنيش
+    GodModeEnabled = false,
     ReturnOnDeath = true,
     SavedReturnCFrame = nil,
     AntiFinishEnabled = true,
@@ -60,7 +63,7 @@ local CONFIG = {
     -- أمان وتقليل الرصد
     SafeModeAntiBan = true,
     JitterMin = 0.04,
-    JitterMax = 0.16,
+    JitterMax = 0.14,
 
     -- تحت الأرض
     UndergroundDepth = 12,
@@ -173,7 +176,6 @@ local function isGuiVisible(obj)
     return true
 end
 
--- ضغط حقيقي يدعم Touch + Mouse + firesignal
 local function sendTouchOrClick(x, y, isDown, touchId)
     touchId = touchId or 101
     pcall(function()
@@ -184,6 +186,25 @@ local function sendTouchOrClick(x, y, isDown, touchId)
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(x, y, 0, isDown, game, 0)
     end)
+end
+
+local function dragSliderToMax()
+    local vp = Camera.ViewportSize
+    local x1, y1 = vp.X * CONFIG.SliderStartPos.X, vp.Y * CONFIG.SliderStartPos.Y
+    local x2, y2 = vp.X * CONFIG.SliderEndPos.X, vp.Y * CONFIG.SliderEndPos.Y
+    sendTouchOrClick(x1, y1, true, 303)
+    for i = 1, 8 do
+        local t = i / 8
+        local cx, cy = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
+        pcall(function()
+            if VirtualInputManager.SendTouchEvent then
+                VirtualInputManager:SendTouchEvent(303, Enum.UserInputState.Change, cx, cy)
+            end
+            VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
+        end)
+        task.wait(0.03)
+    end
+    sendTouchOrClick(x2, y2, false, 303)
 end
 
 local function clickGuiButton(btn)
@@ -212,13 +233,12 @@ local function holdScreenButton(relPos, duration)
     local x, y = vp.X * relPos.X, vp.Y * relPos.Y
     local touchedGui = false
 
-    -- محاولة إيجاد زر واجهة قريب من الإحداثي لتفعيل إشاراته أيضاً
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     if pg then
         for _, obj in ipairs(pg:GetDescendants()) do
             if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
                 local p, s = obj.AbsolutePosition, obj.AbsoluteSize
-                if x >= p.X - 18 and x <= p.X + s.X + 18 and y >= p.Y - 18 and y <= p.Y + s.Y + 18 then
+                if x >= p.X - 24 and x <= p.X + s.X + 24 and y >= p.Y - 24 and y <= p.Y + s.Y + 24 then
                     if firesignal and obj.MouseButton1Down then
                         pcall(function() firesignal(obj.MouseButton1Down); touchedGui = true end)
                     end
@@ -232,7 +252,7 @@ local function holdScreenButton(relPos, duration)
     while os.clock() - t0 < duration do
         local tool = getChar() and getChar():FindFirstChildOfClass("Tool")
         if tool then pcall(function() tool:Activate() end) end
-        task.wait(0.25)
+        task.wait(0.22)
     end
     sendTouchOrClick(x, y, false, 101)
 
@@ -252,6 +272,18 @@ local function releaseInputClicks()
 end
 
 local function getHandCashAmount()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, lbl in ipairs(pg:GetDescendants()) do
+            if lbl:IsA("TextLabel") and isGuiVisible(lbl) then
+                local handMatch = lbl.Text:lower():match("hand:%s*%$?([%d,]+)")
+                if handMatch then
+                    local n = tonumber(handMatch:gsub(",", ""))
+                    if n and n > 0 then return math.floor(n) end
+                end
+            end
+        end
+    end
     local ls = LocalPlayer:FindFirstChild("leaderstats")
     if ls then
         for _, stat in ipairs(ls:GetChildren()) do
@@ -272,10 +304,10 @@ local function fillFullDepositInputs()
     for _, tb in ipairs(pg:GetDescendants()) do
         if tb:IsA("TextBox") and not tb:IsDescendantOf(GuiParent) and isGuiVisible(tb) then
             local hint = (tb.Name .. " " .. tb.PlaceholderText .. " " .. tb.Text):lower()
-            if matchesKeywords(hint, { "amount", "deposit", "money", "cash", "all", "max", "مبلغ", "ايداع" }) then
+            if hint:find("%$") or matchesKeywords(hint, { "amount", "deposit", "money", "cash", "all", "max", "مبلغ", "ايداع" }) then
                 pcall(function()
                     tb:CaptureFocus()
-                    tb.Text = amount and tostring(amount) or "999999999"
+                    tb.Text = amount and tostring(amount) or "810000"
                     tb:ReleaseFocus(true)
                 end)
             end
@@ -285,27 +317,35 @@ end
 
 local function findAndClickBankGui()
     fillFullDepositInputs()
+    dragSliderToMax()
+
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not pg then return false end
-    local candidates = {}
-    for _, obj in ipairs(pg:GetDescendants()) do
-        if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
-            local combined = obj.Name .. " " .. (obj:IsA("TextButton") and obj.Text or "")
-            for _, d in ipairs(obj:GetDescendants()) do
-                if d:IsA("TextLabel") then combined = combined .. " " .. d.Text end
-            end
-            if matchesKeywords(combined, { "deposit all", "max", "all", "ايداع الكل", "الكل" }) then
-                table.insert(candidates, 1, obj)
-            elseif matchesKeywords(combined, { "deposit", "confirm", "yes", "ايداع", "إيداع", "transfer", "تحويل", "تأكيد" }) then
-                table.insert(candidates, obj)
+    local depositBtn = nil
+    if pg then
+        for _, obj in ipairs(pg:GetDescendants()) do
+            if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
+                local combined = obj.Name .. " " .. (obj:IsA("TextButton") and obj.Text or "")
+                for _, d in ipairs(obj:GetDescendants()) do
+                    if d:IsA("TextLabel") then combined = combined .. " " .. d.Text end
+                end
+                if matchesKeywords(combined, { "deposit", "ايداع", "إيداع", "transfer", "تحويل" }) then
+                    depositBtn = obj
+                    break
+                end
             end
         end
     end
-    local clicked = false
-    for i = 1, math.min(#candidates, 2) do
-        if clickGuiButton(candidates[i]) then clicked = true; jitterWait(0.15) end
+
+    if depositBtn then
+        return clickGuiButton(depositBtn)
     end
-    return clicked
+
+    -- ضغط مباشر على زر DEPOSIT في موقعه بالصورة
+    local vp = Camera.ViewportSize
+    sendTouchOrClick(vp.X * CONFIG.DepositButtonPos.X, vp.Y * CONFIG.DepositButtonPos.Y, true, 202)
+    jitterWait(0.08)
+    sendTouchOrClick(vp.X * CONFIG.DepositButtonPos.X, vp.Y * CONFIG.DepositButtonPos.Y, false, 202)
+    return true
 end
 
 local function fireBankRemotes()
@@ -485,7 +525,7 @@ local function buildMainHub()
     Title.Size = UDim2.new(1, -46, 1, 0)
     Title.Position = UDim2.new(0, 10, 0, 0)
     Title.BackgroundTransparency = 1
-    Title.Text = "⚡ A_1g | GUARD + HOLD HUB"
+    Title.Text = "⚡ A_1g | GOD + DEPOSIT HUB"
     Title.TextColor3 = Color3.fromRGB(255, 215, 0)
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Font = Enum.Font.GothamBold
@@ -695,7 +735,6 @@ local function buildMainHub()
         ActionLock.owner = "wash"
         StatusLabel.Text = string.format("الحالة: ضغط غسيل (%.1fs)...", CONFIG.HoldDuration)
 
-        triggerNearbyBankPrompts(12)
         holdScreenButton(CONFIG.WashButtonPos, CONFIG.HoldDuration)
         releaseInputClicks()
 
@@ -718,7 +757,7 @@ local function buildMainHub()
             walkToPosition(bankPos, function(msg) StatusLabel.Text = msg end)
         end
 
-        StatusLabel.Text = "الحالة: تحويل الفلوس كاملة..."
+        StatusLabel.Text = "الحالة: تحويل كامل + DEPOSIT..."
         if triggerNearbyBankPrompts(28) then jitterWait(0.45) end
 
         local done = false
@@ -730,11 +769,6 @@ local function buildMainHub()
             jitterWait(0.35)
         end
 
-        if not done then
-            holdScreenButton(CONFIG.DepositButtonPos, 0.25)
-            holdScreenButton(CONFIG.BankButtonPos, 0.25)
-        end
-
         ActionLock.lastBankEnd = os.clock()
         ActionLock.owner = prevOwner
         if prevUnder then
@@ -743,10 +777,9 @@ local function buildMainHub()
             if hrp then anchorCFrame = hrp.CFrame end
             setCharacterNoclip(true)
         end
-        StatusLabel.Text = done and "الحالة: تم الإيداع ✅" or "الحالة: حاول الضغط (تحقق من البنك)"
+        StatusLabel.Text = done and "الحالة: تم تحويل الكل ✅" or "الحالة: حاول الضغط (تحقق من البنك)"
     end
 
-    -- حفظ العودة التلقائية عند الموت
     local function hookCharacter(char)
         local hrp = char:WaitForChild("HumanoidRootPart", 8)
         local hum = char:WaitForChild("Humanoid", 8)
@@ -773,12 +806,12 @@ local function buildMainHub()
     if LocalPlayer.Character then task.spawn(hookCharacter, LocalPlayer.Character) end
     LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(hookCharacter, c) end)
 
-    -- أزرار الرئيسية
+    addToggle(pMain, "الخلود (God Mode)", false, function(v) CONFIG.GodModeEnabled = v end)
     addToggle(pMain, "ESP قوي (سيارات + لاعبين)", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", false, function(v) autoWashEnabled = v end)
     addActionBtn(pMain, "✋ اختبار ضغط الغسيل الآن", function() task.spawn(runAutoWash) end)
     addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
-    addActionBtn(pMain, "🏦 امشي لأقرب بنك وحوّل الكل الآن", function() task.spawn(function() runAutoBank(true) end) end)
+    addActionBtn(pMain, "🏦 تحويل كامل + DEPOSIT الآن", function() task.spawn(function() runAutoBank(true) end) end)
     addActionBtn(pMain, "📍 حفظ موقع البنك / العودة الحالي", function()
         local hrp = getHRP()
         if hrp then
@@ -802,20 +835,17 @@ local function buildMainHub()
     end)
     addStepper(pMain, "العمق: ", 2, CONFIG.MinDepth, CONFIG.MaxDepth, function() return CONFIG.UndergroundDepth end, function(v) CONFIG.UndergroundDepth = math.floor(v) end, "%.0f studs")
 
-    -- Combat / Car
     addToggle(pCombat, "Aim Lock (قفل تصويب)", false, function(v) CONFIG.AimLockEnabled = v end)
     addToggle(pCombat, "Aimbot (تتبع ناعم)", false, function(v) CONFIG.AimbotEnabled = v end)
     addToggle(pCombat, "تحكم بسرعة السيارة", false, function(v) CONFIG.CarSpeedEnabled = v end)
     addStepper(pCombat, "سرعة السيارة: ", 0.15, 1.0, 3.5, function() return CONFIG.CarSpeedMultiplier end, function(v) CONFIG.CarSpeedMultiplier = v end, "%.2fx")
     addStepper(pCombat, "حجم FOV: ", 20, 40, 360, function() return CONFIG.AimFOV end, function(v) CONFIG.AimFOV = v end, "%.0f")
 
-    -- ESP
     addToggle(pESP, "تفعيل ESP القوي", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
     addToggle(pESP, "ESP اللاعبين (Highlight)", true, function(v) CONFIG.PlayerESP = v end)
     addToggle(pESP, "ESP السيارات", true, function(v) CONFIG.CarESP = v end)
     addToggle(pESP, "خطوط التتبع (Tracers)", true, function(v) CONFIG.TracersEnabled = v end)
 
-    -- Servers
     local function hopToServer(preferSolo)
         StatusLabel.Text = preferSolo and "الحالة: يبحث عن سيرفر فردي..." or "الحالة: يبحث عن سيرفر شبه فاضي..."
         task.spawn(function()
@@ -847,7 +877,7 @@ local function buildMainHub()
     end)
     addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function() hopToServer(false) end)
 
-    -- Premium + Guard + Anti-Ban
+    addToggle(pPremium, "الخلود (God Mode)", false, function(v) CONFIG.GodModeEnabled = v end)
     addToggle(pPremium, "العودة لنفس المكان بعد الموت", true, function(v) CONFIG.ReturnOnDeath = v end)
     addToggle(pPremium, "حماية من التفنيش (Anti-Finish)", true, function(v) CONFIG.AntiFinishEnabled = v end)
     addToggle(pPremium, "وضع الأمان (Anti-Ban)", true, function(v) CONFIG.SafeModeAntiBan = v end)
@@ -859,7 +889,6 @@ local function buildMainHub()
 
     switchTab("main")
 
-    -- FOV Circle
     local fovGui = Instance.new("ScreenGui")
     fovGui.Name = "A_1g_FOVGui"
     fovGui.IgnoreGuiInset = true
@@ -874,7 +903,6 @@ local function buildMainHub()
     fovStroke.Color = Color3.fromRGB(255, 215, 0)
     fovStroke.Thickness = 1.4
 
-    -- حلقة البنك
     task.spawn(function()
         while true do
             jitterWait(CONFIG.BankInterval)
@@ -882,7 +910,6 @@ local function buildMainHub()
         end
     end)
 
-    -- حلقة ESP والغسيل
     task.spawn(function()
         while task.wait(0.35) do
             local hrp = getHRP()
@@ -1014,15 +1041,25 @@ local function buildMainHub()
 
     RunService.Heartbeat:Connect(function()
         local hrp, hum = getHRP(), getHumanoid()
-        if not hrp or not hum then return end
+        local char = getChar()
+        if not hrp or not hum or not char then return end
+
+        if CONFIG.GodModeEnabled then
+            pcall(function()
+                if hum.MaxHealth <= 0 then hum.MaxHealth = 100 end
+                hum.Health = hum.MaxHealth
+                hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+                hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+                hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+            end)
+        end
 
         if CONFIG.ReturnOnDeath and hum.Health > 0 and ActionLock.owner == nil then
             CONFIG.SavedReturnCFrame = hrp.CFrame
         end
 
-        -- حماية من التفنيش عند اقتراب الموت أو حالة الإغماء
         if CONFIG.AntiFinishEnabled then
-            local ragdollAttr = getChar():GetAttribute("Knocked") or getChar():GetAttribute("Downed") or getChar():GetAttribute("Ragdolled")
+            local ragdollAttr = char:GetAttribute("Knocked") or char:GetAttribute("Downed") or char:GetAttribute("Ragdolled")
             if hum.Health <= CONFIG.AntiFinishHealthThreshold or ragdollAttr then
                 hrp.AssemblyLinearVelocity = Vector3.zero
                 hrp.CFrame = hrp.CFrame + Vector3.new(0, CONFIG.AntiFinishLiftHeight, 0)
