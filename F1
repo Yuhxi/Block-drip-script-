@@ -1,9 +1,4 @@
--- ==========================================================
--- A_1g | ALL-IN-ONE HUB (NO DUALSENSE + LOW-LAG ESP & AIMBOT)
--- Executor: Delta (Mobile)
--- ==========================================================
-
-local Players = game:GetService("Players")
+-- ===local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local RunService = game:GetService("RunService")
@@ -25,9 +20,6 @@ end
 
 local GuiParent = getGuiParent()
 
--- ----------------------------------------------------------
--- الإعدادات والحفظ
--- ----------------------------------------------------------
 local DEFAULT_CONFIG = {
 	HoldDuration = 6.5,
 	MinHoldDuration = 1.0,
@@ -35,10 +27,9 @@ local DEFAULT_CONFIG = {
 	WashButtonPos = Vector2.new(0.87, 0.62),
 	SavedPlaceCFrame = nil,
 
-	-- الأيم بوت ونقطة الإيم
 	AimbotEnabled = false,
 	AimLockEnabled = false,
-	AimTargetPart = "Head", -- "Head" | "HumanoidRootPart"
+	AimTargetPart = "Head",
 	AimFOV = 140,
 	AimSmoothness = 0.22,
 	TeamCheck = true,
@@ -47,7 +38,6 @@ local DEFAULT_CONFIG = {
 	ShowAimDot = true,
 	AimDotSnapToTarget = true,
 
-	-- ESP اللوت والهيل (مُحسّن للأداء)
 	LootESP = true,
 	HealESP = true,
 	LootDetectRadius = 220,
@@ -161,7 +151,6 @@ end
 
 loadConfig()
 
--- تنظيف النسخ السابقة (بما فيها يد DualSense)
 for _, name in ipairs({ "A_1g_ClassicHoldHub", "A1g_DualSense_HUD", "A_1g_AimOverlay", "A_1g_LootHealESP" }) do
 	local oldGui = GuiParent:FindFirstChild(name) or CoreGui:FindFirstChild(name)
 	if oldGui then oldGui:Destroy() end
@@ -171,9 +160,6 @@ local espFolder = Instance.new("Folder")
 espFolder.Name = "A_1g_LootHealESP"
 espFolder.Parent = GuiParent
 
--- ----------------------------------------------------------
--- أدوات الشخصية والضغط الكلاسيكي
--- ----------------------------------------------------------
 local function getHRP()
 	local c = LocalPlayer.Character
 	return c and c:FindFirstChild("HumanoidRootPart")
@@ -311,9 +297,6 @@ local function teleportToSavedPlace(statusCb)
 	if statusCb then statusCb("الحالة: تم الانتقال للمكان ✅") end
 end
 
--- ----------------------------------------------------------
--- فحص اللواء + الجدران (مع كاش خفيف) + كاش اللوت والهيل
--- ----------------------------------------------------------
 local function matchesKeywords(str, list)
 	local s = tostring(str or ""):lower()
 	for _, kw in ipairs(list) do
@@ -390,7 +373,7 @@ local function classifyLootOrHeal(obj)
 	return nil
 end
 
-local trackedItems = {} -- [obj] = { kind = "loot"|"heal", anchor = BasePart|nil, name = string }
+local trackedItems = {}
 
 local function tryTrackItem(obj)
 	if trackedItems[obj] then return end
@@ -422,9 +405,6 @@ end)
 
 task.spawn(rescanTrackedItems)
 
--- ----------------------------------------------------------
--- لوحة التحكم (تبويبات: الرئيسية + Aimbot + ESP + الإعدادات)
--- ----------------------------------------------------------
 local hubGui = Instance.new("ScreenGui")
 hubGui.Name = "A_1g_ClassicHoldHub"
 hubGui.ResetOnSpawn = false
@@ -655,7 +635,6 @@ local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
 	return function() refresh(getVal()) end
 end
 
--- تبويب الرئيسية
 addBtn(pMain, "⚡ ضغط الغسيل (كلاسيك)", Color3.fromRGB(88, 28, 135), function()
 	task.spawn(function() holdWashClassic(CONFIG.HoldDuration, function(msg) hubStatus.Text = msg end) end)
 end)
@@ -670,7 +649,6 @@ addBtn(pMain, "🧹 فك الضغط فوراً", Color3.fromRGB(58, 22, 34), fun
 	hubStatus.Text = "الحالة: تم فك الضغط ✅"
 end)
 
--- تبويب Aimbot
 local _, syncAimbot = addToggle(pAim, "Aimbot (تتبع ناعم)", CONFIG.AimbotEnabled, function(v) CONFIG.AimbotEnabled = v end)
 local _, syncAimLock = addToggle(pAim, "Aim Lock (قفل مباشر)", CONFIG.AimLockEnabled, function(v) CONFIG.AimLockEnabled = v end)
 local _, syncWall = addToggle(pAim, "منع الشبك خلف الجدار", CONFIG.WallCheck, function(v) CONFIG.WallCheck = v end)
@@ -690,7 +668,6 @@ local _, syncDotSnap = addToggle(pAim, "تتبع النقطة للهدف", CONFI
 local refreshFov = addStepper(pAim, "حجم FOV: ", 15, 30, 380, function() return CONFIG.AimFOV end, function(v) CONFIG.AimFOV = v end, "%.0f")
 local refreshSmooth = addStepper(pAim, "النعومة: ", 0.04, 0.04, 1.0, function() return CONFIG.AimSmoothness end, function(v) CONFIG.AimSmoothness = v end, "%.2f")
 
--- تبويب ESP
 local _, syncLootESP = addToggle(pESP, "ESP اللوت (صناديق/أدوات)", CONFIG.LootESP, function(v) CONFIG.LootESP = v end)
 local _, syncHealESP = addToggle(pESP, "ESP الهيل (علاج/إسعاف)", CONFIG.HealESP, function(v) CONFIG.HealESP = v end)
 local refreshLootDist = addStepper(pESP, "مدى ESP: ", 50, 50, 1200, function() return CONFIG.LootDetectRadius end, function(v) CONFIG.LootDetectRadius = v end, "%.0f studs")
@@ -700,7 +677,6 @@ addBtn(pESP, "🔄 تحديث كاش اللوت الآن", Color3.fromRGB(36, 24
 	hubStatus.Text = "الحالة: تم تحديث الكاش ✅"
 end)
 
--- تبويب الإعدادات
 local refreshHold = addStepper(pCfg, "مدة الضغط: ", 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration, function() return CONFIG.HoldDuration end, function(v) CONFIG.HoldDuration = v end, "%.1fs")
 local refreshWashX = addStepper(pCfg, "زر الغسيل X: ", 0.02, 0.05, 0.95, function() return CONFIG.WashButtonPos.X end, function(v) CONFIG.WashButtonPos = Vector2.new(v, CONFIG.WashButtonPos.Y) end, "%.2f")
 local refreshWashY = addStepper(pCfg, "زر الغسيل Y: ", 0.02, 0.15, 0.95, function() return CONFIG.WashButtonPos.Y end, function(v) CONFIG.WashButtonPos = Vector2.new(CONFIG.WashButtonPos.X, v) end, "%.2f")
@@ -730,9 +706,6 @@ end)
 
 switchTab("main")
 
--- ----------------------------------------------------------
--- طبقة FOV + نقطة الإيم (Aim Dot)
--- ----------------------------------------------------------
 local aimOverlay = Instance.new("ScreenGui")
 aimOverlay.Name = "A_1g_AimOverlay"
 aimOverlay.IgnoreGuiInset = true
@@ -792,9 +765,6 @@ local function getClosestTargetPart()
 	return nil, center
 end
 
--- ----------------------------------------------------------
--- إعادة استخدام علامات ESP لتقليل اللاق
--- ----------------------------------------------------------
 local tagPool = {}
 
 local function acquireTag(idx)
