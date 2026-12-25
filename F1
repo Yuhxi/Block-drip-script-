@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Original Wash Press Style)
+-- A_1g | WASH & BANK HUB (v2026.12 - Real HOLD TO WASH + AI)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -98,6 +98,12 @@ local CONFIG = {
 
     -- بريميوم
     AntiAFK = true,
+
+    -- AI & API Key
+    AIProvider = "gemini",
+    AIModel = "gemini-2.5-flash",
+    AIApiKey = "",
+    AIAutoTuneHold = true,
 }
 
 local CONFIG_FILE = "A_1g_Config.json"
@@ -134,6 +140,10 @@ local function serializeConfig()
         CarESP = CONFIG.CarESP,
         TracersEnabled = CONFIG.TracersEnabled,
         AntiAFK = CONFIG.AntiAFK,
+        AIProvider = CONFIG.AIProvider,
+        AIModel = CONFIG.AIModel,
+        AIApiKey = CONFIG.AIApiKey,
+        AIAutoTuneHold = CONFIG.AIAutoTuneHold,
     }
 end
 
@@ -165,6 +175,10 @@ local function applyConfigData(data)
     if type(data.CarESP) == "boolean" then CONFIG.CarESP = data.CarESP end
     if type(data.TracersEnabled) == "boolean" then CONFIG.TracersEnabled = data.TracersEnabled end
     if type(data.AntiAFK) == "boolean" then CONFIG.AntiAFK = data.AntiAFK end
+    if type(data.AIProvider) == "string" then CONFIG.AIProvider = data.AIProvider end
+    if type(data.AIModel) == "string" then CONFIG.AIModel = data.AIModel end
+    if type(data.AIApiKey) == "string" then CONFIG.AIApiKey = data.AIApiKey end
+    if type(data.AIAutoTuneHold) == "boolean" then CONFIG.AIAutoTuneHold = data.AIAutoTuneHold end
     return true
 end
 
@@ -195,13 +209,21 @@ end
 
 loadConfig()
 
-for _, name in ipairs({ "A_1g_CarWashHub", "A_1g_KeyGate", "A_1g_CarTags", "A_1g_Highlights", "A_1g_FOVGui" }) do
+for _, name in ipairs({ "A_1g_CarWashHub", "A_1g_KeyGate", "A_1g_CarTags", "A_1g_Highlights", "A_1g_FOVGui", "A_1g_DiagPanel" }) do
     local old = GuiParent:FindFirstChild(name) or CoreGui:FindFirstChild(name)
     if old then old:Destroy() end
 end
 
 local TagFolder = Instance.new("Folder"); TagFolder.Name = "A_1g_CarTags"; TagFolder.Parent = GuiParent
 local HighlightFolder = Instance.new("Folder"); HighlightFolder.Name = "A_1g_Highlights"; HighlightFolder.Parent = GuiParent
+
+local Stats = {
+    washCount = 0,
+    bankCount = 0,
+    lastBankResult = "لم يتم",
+    lastAIAdvice = "جاهز للتحليل",
+    lastWashMode = "انتظار",
+}
 
 local ActionLock = {
     owner = nil,
@@ -211,6 +233,21 @@ local ActionLock = {
 }
 
 local HubFrameRef = nil
+local DiagLabelRef = nil
+
+local function updateDiag(extra)
+    if not DiagLabelRef then return end
+    local keyState = (CONFIG.AIApiKey ~= "" and "محفوظ") or "غير مضبوط"
+    DiagLabelRef.Text = string.format(
+        "A_1g | غسيل: %d (%s) | بنك: %s (%d) | AI: %s%s",
+        Stats.washCount,
+        Stats.lastWashMode,
+        Stats.lastBankResult,
+        Stats.bankCount,
+        keyState,
+        extra and (" | " .. extra) or ""
+    )
+end
 
 local function jitterWait(base)
     local extra = CONFIG.SafeModeAntiBan and (CONFIG.JitterMin + math.random() * (CONFIG.JitterMax - CONFIG.JitterMin)) or 0
@@ -292,7 +329,24 @@ local function sendTouchOrClick(x, y, isDown, touchId, allowDepositZone)
     end)
 end
 
+local ActiveWashButtons = {}
+
+local function releaseWashButtons()
+    for _, btn in ipairs(ActiveWashButtons) do
+        if btn and btn.Parent then
+            if firesignal then
+                for _, sigName in ipairs({ "MouseButton1Up", "InputEnded" }) do
+                    local sig = btn[sigName]
+                    if sig then pcall(function() firesignal(sig) end) end
+                end
+            end
+        end
+    end
+    table.clear(ActiveWashButtons)
+end
+
 local function forceReleaseAllInputs()
+    releaseWashButtons()
     local vp = Camera.ViewportSize
     for _, id in ipairs({ 101, 202, 303 }) do
         pcall(function()
@@ -338,25 +392,48 @@ local function clickGuiButton(btn)
     return fired
 end
 
--- أسلوب الضغط الأول كما كان في البداية
-local function holdWashButton(duration)
-    local vp = Camera.ViewportSize
-    local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
-    if not isSafeScreenPoint(x, y, false) then return end
-
+local function findHoldToWashButton()
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    local touchedGui = false
-    if pg then
-        for _, obj in ipairs(pg:GetDescendants()) do
-            if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
-                local p, s = obj.AbsolutePosition, obj.AbsoluteSize
-                if x >= p.X - 24 and x <= p.X + s.X + 24 and y >= p.Y - 24 and y <= p.Y + s.Y + 24 then
-                    if firesignal and obj.MouseButton1Down then
-                        pcall(function() firesignal(obj.MouseButton1Down); touchedGui = true end)
-                    end
+    if not pg then return nil end
+    for _, obj in ipairs(pg:GetDescendants()) do
+        if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
+            local combined = obj.Name .. " " .. (obj:IsA("TextButton") and obj.Text or "")
+            for _, d in ipairs(obj:GetDescendants()) do
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    combined = combined .. " " .. d.Text
+                end
+            end
+            local low = combined:lower()
+            if low:find("hold to wash", 1, true) or low:find("wash", 1, true) then
+                if obj.AbsoluteSize.X > 20 and obj.AbsoluteSize.Y > 20 then
+                    return obj
                 end
             end
         end
+    end
+    return nil
+end
+
+local function holdWashButton(duration)
+    releaseWashButtons()
+    local btn = findHoldToWashButton()
+    local vp = Camera.ViewportSize
+    local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
+
+    if btn then
+        Stats.lastWashMode = "زر اللعبة"
+        local p, s = btn.AbsolutePosition, btn.AbsoluteSize
+        x, y = p.X + s.X * 0.5, p.Y + s.Y * 0.5
+        table.insert(ActiveWashButtons, btn)
+        if firesignal then
+            for _, sigName in ipairs({ "MouseButton1Down", "InputBegan" }) do
+                local sig = btn[sigName]
+                if sig then pcall(function() firesignal(sig) end) end
+            end
+        end
+    else
+        Stats.lastWashMode = "إحداثي"
+        if not isSafeScreenPoint(x, y, false) then return end
     end
 
     sendTouchOrClick(x, y, true, 101, false)
@@ -364,17 +441,10 @@ local function holdWashButton(duration)
     while os.clock() - t0 < duration do
         local tool = getChar() and getChar():FindFirstChildOfClass("Tool")
         if tool then pcall(function() tool:Activate() end) end
-        task.wait(0.22)
+        task.wait(0.20)
     end
     sendTouchOrClick(x, y, false, 101, false)
-
-    if touchedGui and pg then
-        for _, obj in ipairs(pg:GetDescendants()) do
-            if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and firesignal and obj.MouseButton1Up then
-                pcall(function() firesignal(obj.MouseButton1Up) end)
-            end
-        end
-    end
+    releaseWashButtons()
 end
 
 local function getHandCashAmount()
@@ -595,6 +665,84 @@ local function walkToPosition(targetPos, statusCb)
     return (getHRP().Position - targetPos).Magnitude <= CONFIG.BankArriveDistance + 4
 end
 
+local function askAIAdvisor(promptText, onDone)
+    local req = (syn and syn.request) or (http and http.request) or http_request or request
+    local cash = getHandCashAmount() or 0
+    local localAdvice = string.format(
+        "الفلوس: $%d | مدة الغسيل: %.1fs | اقتراح: %s",
+        cash,
+        CONFIG.HoldDuration,
+        (cash >= 5000 and "جرّب تحويل البنك الآن" or "أكمل دورة غسيل إضافية")
+    )
+
+    if CONFIG.AIAutoTuneHold and Stats.washCount > 0 and Stats.bankCount == 0 and CONFIG.HoldDuration < 8.0 then
+        CONFIG.HoldDuration = math.clamp(CONFIG.HoldDuration + 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration)
+        saveConfig()
+    end
+
+    if not req or CONFIG.AIApiKey == "" then
+        Stats.lastAIAdvice = localAdvice
+        onDone(localAdvice .. " (بدون API Key - تحليل محلي)")
+        return
+    end
+
+    task.spawn(function()
+        local reply = nil
+        if CONFIG.AIProvider == "openai" then
+            local ok, res = pcall(function()
+                return req({
+                    Url = "https://api.openai.com/v1/chat/completions",
+                    Method = "POST",
+                    Headers = {
+                        ["Content-Type"] = "application/json",
+                        ["Authorization"] = "Bearer " .. CONFIG.AIApiKey,
+                    },
+                    Body = HttpService:JSONEncode({
+                        model = CONFIG.AIModel ~= "" and CONFIG.AIModel or "gpt-4o-mini",
+                        messages = {
+                            { role = "system", content = "أنت مساعد سريع داخل لعبة روبلوكس للغسيل والبنك. أجب بجملة قصيرة جداً بالعربية." },
+                            { role = "user", content = string.format("%s | Hand=$%d | Wash=%d | Bank=%d", promptText, cash, Stats.washCount, Stats.bankCount) },
+                        },
+                        max_tokens = 120,
+                    }),
+                })
+            end)
+            if ok and res and res.Body then
+                local decOk, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
+                if decOk and d and d.choices and d.choices[1] and d.choices[1].message then
+                    reply = d.choices[1].message.content
+                end
+            end
+        else
+            local model = CONFIG.AIModel ~= "" and CONFIG.AIModel or "gemini-2.5-flash"
+            local url = string.format("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, CONFIG.AIApiKey)
+            local ok, res = pcall(function()
+                return req({
+                    Url = url,
+                    Method = "POST",
+                    Headers = { ["Content-Type"] = "application/json" },
+                    Body = HttpService:JSONEncode({
+                        contents = {{
+                            parts = {{
+                                text = string.format("أجب بجملة قصيرة بالعربية لمساعد غسيل/بنك في روبلوكس: %s | Hand=$%d | Wash=%d", promptText, cash, Stats.washCount)
+                            }}
+                        }}
+                    }),
+                })
+            end)
+            if ok and res and res.Body then
+                local decOk, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
+                if decOk and d and d.candidates and d.candidates[1] and d.candidates[1].content and d.candidates[1].content.parts then
+                    reply = d.candidates[1].content.parts[1].text
+                end
+            end
+        end
+
+        Stats.lastAIAdvice = reply and tostring(reply):sub(1, 140) or localAdvice
+        onDone(Stats.lastAIAdvice)
+    end)
+end
+
 local StatusLabel
 
 local function buildMainHub()
@@ -624,10 +772,19 @@ local function buildMainHub()
     StatusLabel = Instance.new("TextLabel"); StatusLabel.Size = UDim2.new(1, -16, 0, 24); StatusLabel.Position = UDim2.new(0, 8, 0, 45); StatusLabel.BackgroundTransparency = 1
     StatusLabel.Text = "الحالة: جاهز (الإعدادات محمّلة)"; StatusLabel.TextColor3 = Color3.fromRGB(216, 180, 254); StatusLabel.Font = Enum.Font.GothamMedium; StatusLabel.TextSize = 11.5; StatusLabel.Parent = Frame
 
-    local TabBar = Instance.new("ScrollingFrame"); TabBar.Size = UDim2.new(1, -12, 0, 34); TabBar.Position = UDim2.new(0, 6, 0, 70); TabBar.BackgroundTransparency = 1; TabBar.ScrollBarThickness = 2; TabBar.CanvasSize = UDim2.new(0, 440, 0, 0); TabBar.AutomaticCanvasSize = Enum.AutomaticSize.X; TabBar.Parent = Frame
+    local TabBar = Instance.new("ScrollingFrame"); TabBar.Size = UDim2.new(1, -12, 0, 34); TabBar.Position = UDim2.new(0, 6, 0, 70); TabBar.BackgroundTransparency = 1; TabBar.ScrollBarThickness = 2; TabBar.CanvasSize = UDim2.new(0, 520, 0, 0); TabBar.AutomaticCanvasSize = Enum.AutomaticSize.X; TabBar.Parent = Frame
     local tabLayout = Instance.new("UIListLayout", TabBar); tabLayout.FillDirection = Enum.FillDirection.Horizontal; tabLayout.Padding = UDim.new(0, 6)
 
     local Body = Instance.new("Frame"); Body.Size = UDim2.new(1, -12, 1, -112); Body.Position = UDim2.new(0, 6, 0, 108); Body.BackgroundTransparency = 1; Body.Parent = Frame
+
+    local DiagGui = Instance.new("ScreenGui"); DiagGui.Name = "A_1g_DiagPanel"; DiagGui.ResetOnSpawn = false; DiagGui.Parent = GuiParent
+    local DiagFrame = Instance.new("Frame"); DiagFrame.Size = UDim2.new(0.56, 0, 0, 30); DiagFrame.Position = UDim2.new(0.22, 0, 0.015, 0)
+    DiagFrame.BackgroundColor3 = Color3.fromRGB(16, 12, 24); DiagFrame.BackgroundTransparency = 0.15; DiagFrame.Active = true; DiagFrame.Draggable = true; DiagFrame.Parent = DiagGui
+    Instance.new("UICorner", DiagFrame).CornerRadius = UDim.new(0, 8)
+    local dStroke = Instance.new("UIStroke", DiagFrame); dStroke.Color = Color3.fromRGB(255, 215, 0); dStroke.Thickness = 1
+    DiagLabelRef = Instance.new("TextLabel"); DiagLabelRef.Size = UDim2.new(1, -8, 1, 0); DiagLabelRef.Position = UDim2.new(0, 4, 0, 0)
+    DiagLabelRef.BackgroundTransparency = 1; DiagLabelRef.TextColor3 = Color3.fromRGB(240, 230, 255); DiagLabelRef.Font = Enum.Font.GothamBold; DiagLabelRef.TextSize = 10; DiagLabelRef.Parent = DiagFrame
+    updateDiag()
 
     MiniBtn.MouseButton1Click:Connect(function()
         minimized = not minimized
@@ -654,7 +811,7 @@ local function buildMainHub()
     end
 
     local function makeTab(name, label)
-        local tb = Instance.new("TextButton"); tb.Size = UDim2.new(0, 84, 1, -2); tb.BackgroundColor3 = Color3.fromRGB(24, 20, 34); tb.Text = label; tb.Font = Enum.Font.GothamBold; tb.TextSize = 11; tb.Parent = TabBar
+        local tb = Instance.new("TextButton"); tb.Size = UDim2.new(0, 80, 1, -2); tb.BackgroundColor3 = Color3.fromRGB(24, 20, 34); tb.Text = label; tb.Font = Enum.Font.GothamBold; tb.TextSize = 11; tb.Parent = TabBar
         Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 8); tabButtons[name] = tb
         tb.MouseButton1Click:Connect(function() switchTab(name) end)
     end
@@ -698,8 +855,8 @@ local function buildMainHub()
         input.FocusLost:Connect(function() refresh(tonumber(input.Text:match("%d+%.?%d*")) or getVal()) end)
     end
 
-    makeTab("main", "الرئيسية"); makeTab("combat", "Aim/Car"); makeTab("esp", "ESP"); makeTab("servers", "السيرفرات"); makeTab("premium", "Premium")
-    local pMain, pCombat, pESP, pServers, pPremium = createPage("main"), createPage("combat"), createPage("esp"), createPage("servers"), createPage("premium")
+    makeTab("main", "الرئيسية"); makeTab("combat", "Aim/Car"); makeTab("esp", "ESP"); makeTab("servers", "السيرفرات"); makeTab("ai", "AI"); makeTab("premium", "Premium")
+    local pMain, pCombat, pESP, pServers, pAI, pPremium = createPage("main"), createPage("combat"), createPage("esp"), createPage("servers"), createPage("ai"), createPage("premium")
 
     local espEnabled, autoWashEnabled, autoBankEnabled, undergroundEnabled = false, CONFIG.AutoWashOnArrive, false, false
     local anchorCFrame = nil
@@ -716,9 +873,10 @@ local function buildMainHub()
         if prevUnder then undergroundEnabled = false; setCharacterNoclip(false) end
 
         local bankPos = findNearestBankTarget()
-        if bankPos then walkToPosition(bankPos, function(msg) StatusLabel.Text = msg end) end
+        if bankPos then walkToPosition(bankPos, function(msg) StatusLabel.Text = msg; updateDiag(msg) end) end
 
         StatusLabel.Text = "الحالة: يحول الكل..."
+        updateDiag("جاري التحويل")
         local amount = getHandCashAmount()
         local okAny = false
 
@@ -740,7 +898,10 @@ local function buildMainHub()
             if hrp then anchorCFrame = hrp.CFrame end
             setCharacterNoclip(true)
         end
+        Stats.bankCount += 1
+        Stats.lastBankResult = okAny and "نجح" or "محاولة"
         StatusLabel.Text = okAny and "الحالة: تم التحويل ✅" or "الحالة: تم المحاولة"
+        updateDiag()
     end
 
     local function runWashCycle()
@@ -748,6 +909,7 @@ local function buildMainHub()
         if not acquireLock("wash") then return end
         lastWashTriggerClock = os.clock()
         StatusLabel.Text = string.format("الحالة: ضغط غسيل (%.1fs)...", CONFIG.HoldDuration)
+        updateDiag("غسيل نشط")
 
         local ok = pcall(function()
             holdWashButton(CONFIG.HoldDuration)
@@ -755,7 +917,9 @@ local function buildMainHub()
 
         ActionLock.lastWashEnd = os.clock()
         forceReleaseAllInputs()
+        if ok then Stats.washCount += 1 end
         StatusLabel.Text = ok and "الحالة: خلصت السيارة" or "الحالة: أعيد الضبط"
+        updateDiag()
 
         if ok and CONFIG.AutoDepositAfterWash then
             task.wait(0.35)
@@ -784,6 +948,7 @@ local function buildMainHub()
     LocalPlayer.CharacterAdded:Connect(function(c) task.spawn(hookCharacter, c) end)
 
     addToggle(pMain, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
+    addActionBtn(pMain, "⚡ ضغط الغسيل الآن", function() task.spawn(runWashCycle) end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", autoWashEnabled, function(v) autoWashEnabled = v; CONFIG.AutoWashOnArrive = v end)
     addToggle(pMain, "تحويل تلقائي بعد السيارة", CONFIG.AutoDepositAfterWash, function(v) CONFIG.AutoDepositAfterWash = v end)
     addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
@@ -845,6 +1010,36 @@ local function buildMainHub()
     end
     addActionBtn(pServers, "🔒 سيرفر خاص / فردي (بدون كود)", function() if not pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end) then hopToServer(true) end end)
     addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function() hopToServer(false) end)
+
+    local keyBox = Instance.new("TextBox"); keyBox.Size = UDim2.new(0.96, 0, 0, 36); keyBox.BackgroundColor3 = Color3.fromRGB(16, 14, 24)
+    keyBox.TextColor3 = Color3.fromRGB(255, 215, 0); keyBox.PlaceholderText = "الصق API Key هنا (Gemini / OpenAI)"; keyBox.Text = CONFIG.AIApiKey
+    keyBox.Font = Enum.Font.GothamMedium; keyBox.TextSize = 11; keyBox.ClearTextOnFocus = false; keyBox.Parent = pAI
+    Instance.new("UICorner", keyBox).CornerRadius = UDim.new(0, 10)
+
+    local aiReplyLbl = Instance.new("TextLabel"); aiReplyLbl.Size = UDim2.new(0.96, 0, 0, 56); aiReplyLbl.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
+    aiReplyLbl.TextColor3 = Color3.fromRGB(216, 180, 254); aiReplyLbl.TextWrapped = true; aiReplyLbl.Text = "رد AI: " .. Stats.lastAIAdvice
+    aiReplyLbl.Font = Enum.Font.GothamMedium; aiReplyLbl.TextSize = 11; aiReplyLbl.Parent = pAI
+    Instance.new("UICorner", aiReplyLbl).CornerRadius = UDim.new(0, 10)
+
+    addActionBtn(pAI, "🔑 حفظ API Key", function()
+        CONFIG.AIApiKey = keyBox.Text:gsub("%s+", "")
+        saveConfig()
+        updateDiag()
+        StatusLabel.Text = "الحالة: تم حفظ API Key ✅"
+    end)
+    addToggle(pAI, "مزود OpenAI (بدل Gemini)", CONFIG.AIProvider == "openai", function(v)
+        CONFIG.AIProvider = v and "openai" or "gemini"
+        CONFIG.AIModel = v and "gpt-4o-mini" or "gemini-2.5-flash"
+        updateDiag()
+    end)
+    addToggle(pAI, "ضبط مدة الغسيل تلقائياً بالـ AI", CONFIG.AIAutoTuneHold, function(v) CONFIG.AIAutoTuneHold = v end)
+    addActionBtn(pAI, "🤖 تحليل وتشغيل أفضل خطوة", function()
+        aiReplyLbl.Text = "رد AI: جاري التحليل..."
+        askAIAdvisor("ما أفضل خطوة الآن للغسيل والبنك؟", function(msg)
+            aiReplyLbl.Text = "رد AI: " .. msg
+            updateDiag("AI جاهز")
+        end)
+    end)
 
     addToggle(pPremium, "الخلود (God Mode)", CONFIG.GodModeEnabled, function(v) CONFIG.GodModeEnabled = v end)
     addToggle(pPremium, "العودة لنفس المكان بعد الموت", CONFIG.ReturnOnDeath, function(v) CONFIG.ReturnOnDeath = v end)
@@ -971,3 +1166,4 @@ local function buildMainHub()
 end
 
 buildMainHub()
+
