@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (No Key + Auto Walk to Bank + Manual Bank Pos)
+-- A_1g | ALL-IN-ONE HUB (Wall-Phase Walk + Bank Fix + 1-Tap Solo/VIP)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -37,17 +37,18 @@ local CONFIG = {
 
     -- البنك والمشي التلقائي
     BankInterval = 22,
-    BankWalkTimeout = 18,
-    BankArriveDistance = 6.5,
+    BankWalkTimeout = 20,
+    BankArriveDistance = 7.5,
     BankCooldownAfterWash = 3.0,
     WashCooldownAfterBank = 2.5,
-    BankManualPos = nil, -- Vector3 يتم حفظه بزر "حفظ موقع البنك الحالي"
+    BankManualPos = nil,
     BankButtonPos = Vector2.new(0.50, 0.80),
     DepositButtonPos = Vector2.new(0.53, 0.60),
     BankKeywords = { "bank", "deposit", "atm", "transfer", "teller", "بنك", "ايداع", "إيداع", "تحويل" },
     BankRemotePath = "",
     AutoScanBankRemotes = true,
     DepositFullAmount = true,
+    PhaseThroughWallsToBank = true,
 
     -- تحت الأرض
     UndergroundDepth = 12,
@@ -210,8 +211,11 @@ local function getHandCashAmount()
     if pg then
         for _, lbl in ipairs(pg:GetDescendants()) do
             if lbl:IsA("TextLabel") and isGuiVisible(lbl) and matchesKeywords(lbl.Text, { "hand balance", "cash", "$" }) then
-                local n = lbl.Text:match("%$([%d,]+)")
-                if n then return tonumber(n:gsub(",", "")) end
+                local rawNum = lbl.Text:match("%$([%d,]+)")
+                if rawNum then
+                    local parsed = tonumber(rawNum:gsub(",", ""))
+                    if parsed and parsed > 0 then return math.floor(parsed) end
+                end
             end
         end
     end
@@ -242,8 +246,7 @@ end
 local function findAndClickBankGui()
     fillFullDepositInputs()
     local roots = { LocalPlayer:FindFirstChildOfClass("PlayerGui"), CoreGui }
-    local priorityBtn = nil
-    local fallbackBtn = nil
+    local candidates = {}
 
     for _, root in ipairs(roots) do
         if not root then continue end
@@ -254,21 +257,22 @@ local function findAndClickBankGui()
                     if d:IsA("TextLabel") then combined = combined .. " " .. d.Text end
                 end
                 if matchesKeywords(combined, { "deposit all", "max", "all", "ايداع الكل", "الكل" }) then
-                    priorityBtn = obj
-                    break
-                elseif matchesKeywords(combined, { "deposit", "ايداع", "إيداع", "transfer", "تحويل" }) then
-                    fallbackBtn = fallbackBtn or obj
+                    table.insert(candidates, 1, obj)
+                elseif matchesKeywords(combined, { "deposit", "confirm", "yes", "ايداع", "إيداع", "transfer", "تحويل", "تأكيد" }) then
+                    table.insert(candidates, obj)
                 end
             end
         end
-        if priorityBtn then break end
     end
 
-    local target = priorityBtn or fallbackBtn
-    if target then
-        return clickGuiButton(target)
+    local clicked = false
+    for i = 1, math.min(#candidates, 2) do
+        if clickGuiButton(candidates[i]) then
+            clicked = true
+            task.wait(0.25)
+        end
     end
-    return false
+    return clicked
 end
 
 local function fireBankRemotes()
@@ -277,7 +281,13 @@ local function fireBankRemotes()
     local function tryRemote(r)
         if r:IsA("RemoteEvent") then
             pcall(function()
-                if amount then r:FireServer(amount) else r:FireServer() end
+                if amount then
+                    r:FireServer(amount)
+                    r:FireServer("Deposit", amount)
+                else
+                    r:FireServer()
+                    r:FireServer("DepositAll")
+                end
                 fired = true
             end)
         elseif r:IsA("RemoteFunction") then
@@ -296,6 +306,40 @@ local function fireBankRemotes()
         for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
             if matchesKeywords(obj.Name, { "deposit", "bank", "atm", "transfer" }) then
                 tryRemote(obj)
+            end
+        end
+    end
+    return fired
+end
+
+local function triggerNearbyBankPrompts(radius)
+    local hrp = getHRP()
+    if not hrp then return false end
+    local fired = false
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+            local parent = obj.Parent
+            local text = obj:IsA("ProximityPrompt")
+                and (obj.ActionText .. " " .. obj.ObjectText .. " " .. obj.Name)
+                or (parent and parent.Name or "")
+            if matchesKeywords(text, CONFIG.BankKeywords) or (parent and matchesKeywords(parent.Name, CONFIG.BankKeywords)) then
+                local part = parent and (parent:IsA("BasePart") and parent or parent:FindFirstChildWhichIsA("BasePart", true))
+                if not part or (part.Position - hrp.Position).Magnitude <= (radius or 24) then
+                    if obj:IsA("ProximityPrompt") and fireproximityprompt then
+                        pcall(function()
+                            obj.RequiresLineOfSight = false
+                            obj.MaxActivationDistance = math.max(obj.MaxActivationDistance, 25)
+                            fireproximityprompt(obj)
+                            fired = true
+                        end)
+                    elseif obj:IsA("ClickDetector") and fireclickdetector then
+                        pcall(function()
+                            fireclickdetector(obj)
+                            fired = true
+                        end)
+                    end
+                end
             end
         end
     end
@@ -344,8 +388,11 @@ local function walkToPosition(targetPos, statusCb)
     local hum = getHumanoid()
     if not hrp or not hum then return false end
 
-    setCharacterNoclip(false)
+    local phaseWalls = CONFIG.PhaseThroughWallsToBank
+    setCharacterNoclip(phaseWalls)
     local startTime = os.clock()
+    local lastPos = hrp.Position
+    local stuckSince = os.clock()
 
     local path = PathfindingService:CreatePath({
         AgentRadius = 2.5,
@@ -361,34 +408,60 @@ local function walkToPosition(targetPos, statusCb)
             hrp = getHRP()
             hum = getHumanoid()
             if not hrp or not hum then return false end
-            if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then return true end
+            if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then
+                setCharacterNoclip(false)
+                return true
+            end
 
+            setCharacterNoclip(phaseWalls)
             local wp = waypoints[i]
             if wp.Action == Enum.PathWaypointAction.Jump then
                 hum.Jump = true
+                pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
             end
             hum:MoveTo(wp.Position)
-            local arrived = hum.MoveToFinished:Wait(2.5)
-            if not arrived then
-                hum:MoveTo(targetPos)
+            hum.MoveToFinished:Wait(1.6)
+
+            -- فحص التعليق والقفز/الاختراق للأمام
+            if (hrp.Position - lastPos).Magnitude < 1.2 then
+                if os.clock() - stuckSince > 0.7 then
+                    hum.Jump = true
+                    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+                    local dir = (targetPos - hrp.Position)
+                    dir = Vector3.new(dir.X, 0, dir.Z)
+                    if dir.Magnitude > 0.1 then
+                        hrp.CFrame = hrp.CFrame + dir.Unit * 3.5
+                    end
+                    stuckSince = os.clock()
+                end
+            else
+                lastPos = hrp.Position
+                stuckSince = os.clock()
             end
+
             if statusCb then
                 statusCb(string.format("الحالة: يمشي للبنك (%dm)...", math.floor((hrp.Position - targetPos).Magnitude)))
             end
         end
     end
 
-    local deadline = os.clock() + 4
+    local deadline = os.clock() + 4.5
     while os.clock() < deadline do
         hrp = getHRP()
         hum = getHumanoid()
         if not hrp or not hum then return false end
-        if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then return true end
+        if (hrp.Position - targetPos).Magnitude <= CONFIG.BankArriveDistance then
+            setCharacterNoclip(false)
+            return true
+        end
+        setCharacterNoclip(phaseWalls)
+        hum.Jump = true
         hum:MoveTo(targetPos)
         task.wait(0.25)
     end
 
-    return (getHRP().Position - targetPos).Magnitude <= CONFIG.BankArriveDistance + 3
+    setCharacterNoclip(false)
+    return (getHRP().Position - targetPos).Magnitude <= CONFIG.BankArriveDistance + 4
 end
 
 local StatusLabel
@@ -452,7 +525,7 @@ local function buildMainHub()
     StatusLabel.Size = UDim2.new(1, -16, 0, 24)
     StatusLabel.Position = UDim2.new(0, 8, 0, 45)
     StatusLabel.BackgroundTransparency = 1
-    StatusLabel.Text = "الحالة: جاهز (بدون مفتاح)"
+    StatusLabel.Text = "الحالة: جاهز"
     StatusLabel.TextColor3 = Color3.fromRGB(216, 180, 254)
     StatusLabel.Font = Enum.Font.GothamMedium
     StatusLabel.TextSize = 11.5
@@ -690,26 +763,22 @@ local function buildMainHub()
         end
 
         StatusLabel.Text = "الحالة: يبحث عن أقرب بنك..."
-        local bankPos, bankObj = findNearestBankTarget()
+        local bankPos = findNearestBankTarget()
         if bankPos then
             walkToPosition(bankPos, function(msg) StatusLabel.Text = msg end)
-            if bankObj and bankObj:IsA("ProximityPrompt") and fireproximityprompt then
-                pcall(function() fireproximityprompt(bankObj) end)
-                task.wait(0.35)
-            elseif bankObj and bankObj:IsA("ClickDetector") and fireclickdetector then
-                pcall(function() fireclickdetector(bankObj) end)
-                task.wait(0.35)
-            end
         end
 
-        StatusLabel.Text = "الحالة: تحويل الفلوس كاملة..."
-        local done = false
+        StatusLabel.Text = "الحالة: يفتح البنك ويحول الكل..."
+        local promptFired = triggerNearbyBankPrompts(28)
+        if promptFired then task.wait(0.65) end
 
-        for _ = 1, 2 do
+        local done = false
+        for attempt = 1, 3 do
             if findAndClickBankGui() then done = true end
             if fireBankRemotes() then done = true end
             if done then break end
-            task.wait(0.35)
+            triggerNearbyBankPrompts(28)
+            task.wait(0.45)
         end
 
         if not done then
@@ -720,7 +789,7 @@ local function buildMainHub()
                     task.wait(0.1)
                     VirtualInputManager:SendMouseButtonEvent(vp.X * pt.X, vp.Y * pt.Y, 0, false, game, 0)
                 end)
-                task.wait(0.2)
+                task.wait(0.25)
             end
         end
 
@@ -734,12 +803,13 @@ local function buildMainHub()
             setCharacterNoclip(true)
         end
 
-        StatusLabel.Text = done and "الحالة: تم إيداع الفلوس ✅" or "الحالة: وصل للبنك (تحقق من الإيداع)"
+        StatusLabel.Text = done and "الحالة: تم تنفيذ الإيداع ✅" or "الحالة: ضغط البنك (افتح DEPOSIT إن لزم)"
     end
 
     addToggle(pMain, "ESP قوي (سيارات + لاعبين)", false, function(v) espEnabled = v; CONFIG.StrongESP = v end)
     addToggle(pMain, "تنظيف تلقائي عند الوصول", false, function(v) autoWashEnabled = v end)
     addToggle(pMain, "مشي وتحويل تلقائي للبنك", false, function(v) autoBankEnabled = v end)
+    addToggle(pMain, "اختراق الجدران والقفز للبنك", true, function(v) CONFIG.PhaseThroughWallsToBank = v end)
     addActionBtn(pMain, "🏦 امشي لأقرب بنك وحوّل الكل الآن", function()
         task.spawn(function() runAutoBank(true) end)
     end)
@@ -787,11 +857,12 @@ local function buildMainHub()
     addToggle(pESP, "ESP السيارات", true, function(v) CONFIG.CarESP = v end)
     addToggle(pESP, "خطوط التتبع (Tracers)", true, function(v) CONFIG.TracersEnabled = v end)
 
-    addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function()
-        StatusLabel.Text = "الحالة: يبحث عن سيرفر شبه فاضي..."
+    local function hopToServer(preferSolo)
+        StatusLabel.Text = preferSolo and "الحالة: يبحث عن سيرفر فردي..." or "الحالة: يبحث عن سيرفر شبه فاضي..."
         task.spawn(function()
             local req = (syn and syn.request) or (http and http.request) or http_request or request
             local best = nil
+            local lowest = math.huge
             if req then
                 local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
                 local ok, res = pcall(function() return req({ Url = url, Method = "GET" }) end)
@@ -799,9 +870,18 @@ local function buildMainHub()
                     local decoded, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
                     if decoded and data and data.data then
                         for _, srv in ipairs(data.data) do
-                            if srv.id ~= game.JobId and (srv.playing or 0) > 0 and (srv.playing / math.max(srv.maxPlayers or 1, 1)) <= CONFIG.LowPopMaxRatio then
-                                best = srv
-                                break
+                            local playing = srv.playing or 0
+                            local maxP = math.max(srv.maxPlayers or 1, 1)
+                            if srv.id ~= game.JobId and playing < maxP then
+                                if preferSolo then
+                                    if playing < lowest then
+                                        lowest = playing
+                                        best = srv
+                                    end
+                                elseif playing > 0 and (playing / maxP) <= CONFIG.LowPopMaxRatio then
+                                    best = srv
+                                    break
+                                end
                             end
                         end
                     end
@@ -810,30 +890,23 @@ local function buildMainHub()
             if best then
                 pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, best.id, LocalPlayer) end)
             else
-                StatusLabel.Text = "الحالة: تعذر جلب سيرفر منخفض"
+                pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
             end
         end)
+    end
+
+    addActionBtn(pServers, "🔒 سيرفر خاص / فردي (بدون كود)", function()
+        StatusLabel.Text = "الحالة: محاولة دخول مباشر..."
+        local okDirect = pcall(function()
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        end)
+        if not okDirect then
+            hopToServer(true)
+        end
     end)
 
-    local privInput = Instance.new("TextBox")
-    privInput.Size = UDim2.new(0.96, 0, 0, 36)
-    privInput.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
-    privInput.PlaceholderText = "رابط أو كود السيرفر الخاص"
-    privInput.Text = CONFIG.PrivateServerLink
-    privInput.TextColor3 = Color3.fromRGB(216, 180, 254)
-    privInput.Font = Enum.Font.GothamMedium
-    privInput.TextSize = 11.5
-    privInput.Parent = pServers
-    Instance.new("UICorner", privInput).CornerRadius = UDim.new(0, 10)
-
-    addActionBtn(pServers, "دخول / نسخ السيرفر الخاص", function()
-        local raw = privInput.Text:gsub("^%s+", ""):gsub("%s+$", "")
-        if raw ~= "" and setclipboard then pcall(function() setclipboard(raw) end) end
-        local code = raw:match("privateServerLinkCode=([%w%-_]+)") or raw:match("code=([%w%-_]+)")
-        if code and TeleportService.TeleportToPrivateServer then
-            pcall(function() TeleportService:TeleportToPrivateServer(game.PlaceId, code, { LocalPlayer }) end)
-        end
-        StatusLabel.Text = "الحالة: تم نسخ/محاولة السيرفر الخاص"
+    addActionBtn(pServers, "دخول سيرفر شبه فاضي (Low-Pop)", function()
+        hopToServer(false)
     end)
 
     addToggle(pPremium, "Team Check (تجاهل الفريق)", true, function(v) CONFIG.TeamCheck = v end)
