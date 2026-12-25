@@ -1,22 +1,43 @@
 -- ==========================================================
--- Car Detector ESP + Auto Wash | Developed by: A_1g
--- Executor: Delta (Mobile)
+-- Car Detector ESP + Auto Wash + Auto Bank + Hold + Depth + Servers
+-- All-in-One Lua | Developed by: A_1g | Executor: Delta (Mobile)
 -- ==========================================================
 
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
 local CONFIG = {
-    DetectRadius = 90,          -- مدى رصد السيارة القادمة (studs)
-    WashTriggerRadius = 24,     -- المسافة التي يبدأ عندها الضغط على التنظيف
-    HoldDuration = 6.5,         -- مدة الضغط المتوقعة (مطابقة لشريط التقدم)
-    WashButtonPos = Vector2.new(0.87, 0.61), -- موقع زر HOLD TO WASH النسبي على الشاشة
+    DetectRadius = 90,                      -- مدى رصد السيارة القادمة (studs)
+    WashTriggerRadius = 24,                 -- المسافة التي يبدأ عندها الضغط على التنظيف
+    HoldDuration = 6.5,                     -- مدة الضغط الافتراضية (ثواني)
+    MinHoldDuration = 1.0,
+    MaxHoldDuration = 20.0,
+    WashButtonPos = Vector2.new(0.87, 0.61),-- موقع زر HOLD TO WASH النسبي على الشاشة
     CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty" },
+
+    -- إعدادات التحويل التلقائي للبنك
+    BankInterval = 20,                      -- الفاصل الزمني بين كل محاولة تحويل (ثواني)
+    BankButtonPos = Vector2.new(0.50, 0.80),-- موقع زر البنك/الإيداع النسبي على الشاشة
+    BankKeywords = { "bank", "deposit", "atm", "transfer", "بنك", "ايداع", "تحويل" },
+    BankRemotePath = "",                    -- اختياري: اسم RemoteEvent داخل ReplicatedStorage
+
+    -- إعدادات النزول تحت الأرض
+    UndergroundDepth = 12,                  -- عمق النزول الافتراضي (studs)
+    MinDepth = 2,
+    MaxDepth = 80,
+
+    -- إعدادات السيرفرات
+    LowPopMaxRatio = 0.35,                  -- حد السيرفر شبه الفاضي (أقل من 35% من السعة)
+    PrivateServerLink = "",                 -- اختياري: ضع رابط السيرفر الخاص هنا للنسخ السريع
 }
 
 -- إزالة الواجهة القديمة
@@ -29,19 +50,23 @@ local TagFolder = CoreGui:FindFirstChild("A_1g_CarTags") or Instance.new("Folder
 TagFolder.Name = "A_1g_CarTags"
 TagFolder.Parent = CoreGui
 
--- بناء الواجهة
+-- بناء الواجهة الموحدة
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "A_1g_CarWashHub"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = CoreGui
 
+local FULL_HEIGHT = 486
+local MINI_HEIGHT = 44
+
 local Frame = Instance.new("Frame")
-Frame.Size = UDim2.new(0, 300, 0, 235)
-Frame.Position = UDim2.new(0.04, 0, 0.25, 0)
+Frame.Size = UDim2.new(0, 308, 0, FULL_HEIGHT)
+Frame.Position = UDim2.new(0.04, 0, 0.10, 0)
 Frame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
 Frame.BorderSizePixel = 0
 Frame.Active = true
 Frame.Draggable = true
+Frame.ClipsDescendants = true
 Frame.Parent = ScreenGui
 
 Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 14)
@@ -50,35 +75,69 @@ stroke.Color = Color3.fromRGB(168, 85, 247)
 stroke.Thickness = 1.8
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, 0, 0, 46)
-Title.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
-Title.Text = "⚡ A_1g | CAR ESP & AUTO WASH ⚡"
+Title.Size = UDim2.new(1, -46, 0, 44)
+Title.Position = UDim2.new(0, 8, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "⚡ A_1g | ALL-IN-ONE HUB ⚡"
 Title.TextColor3 = Color3.fromRGB(255, 215, 0)
-Title.TextSize = 14
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Font = Enum.Font.GothamBold
 Title.Parent = Frame
-Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 14)
+
+local TitleBg = Instance.new("Frame")
+TitleBg.Size = UDim2.new(1, 0, 0, 44)
+TitleBg.BackgroundColor3 = Color3.fromRGB(18, 14, 26)
+TitleBg.BorderSizePixel = 0
+TitleBg.ZIndex = 0
+TitleBg.Parent = Frame
+Instance.new("UICorner", TitleBg).CornerRadius = UDim.new(0, 14)
+
+local minimized = false
+local MiniBtn = Instance.new("TextButton")
+MiniBtn.Size = UDim2.new(0, 32, 0, 28)
+MiniBtn.Position = UDim2.new(1, -40, 0, 8)
+MiniBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+MiniBtn.Text = "-"
+MiniBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+MiniBtn.Font = Enum.Font.GothamBold
+MiniBtn.TextSize = 16
+MiniBtn.Parent = Frame
+Instance.new("UICorner", MiniBtn).CornerRadius = UDim.new(0, 8)
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, 0, 1, -44)
+Content.Position = UDim2.new(0, 0, 0, 44)
+Content.BackgroundTransparency = 1
+Content.Parent = Frame
+
+MiniBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    Content.Visible = not minimized
+    MiniBtn.Text = minimized and "+" or "-"
+    Frame.Size = UDim2.new(0, 308, 0, minimized and MINI_HEIGHT or FULL_HEIGHT)
+end)
 
 local Status = Instance.new("TextLabel")
-Status.Size = UDim2.new(0.9, 0, 0, 24)
-Status.Position = UDim2.new(0.05, 0, 0, 52)
+Status.Size = UDim2.new(0.92, 0, 0, 24)
+Status.Position = UDim2.new(0.04, 0, 0, 4)
 Status.BackgroundTransparency = 1
 Status.Text = "الحالة: بانتظار التفعيل"
 Status.TextColor3 = Color3.fromRGB(216, 180, 254)
 Status.TextSize = 12
 Status.Font = Enum.Font.GothamMedium
-Status.Parent = Frame
+Status.Parent = Content
 
 local function makeBtn(text, yPos, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0.88, 0, 0, 42)
-    b.Position = UDim2.new(0.06, 0, 0, yPos)
+    b.Size = UDim2.new(0.9, 0, 0, 38)
+    b.Position = UDim2.new(0.05, 0, 0, yPos)
     b.BackgroundColor3 = Color3.fromRGB(24, 20, 34)
     b.Text = text
     b.TextColor3 = Color3.fromRGB(248, 245, 255)
-    b.TextSize = 13
+    b.TextSize = 12.5
     b.Font = Enum.Font.GothamSemibold
-    b.Parent = Frame
+    b.Parent = Content
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
     local s = Instance.new("UIStroke", b)
     s.Color = Color3.fromRGB(120, 60, 200)
@@ -94,13 +153,29 @@ local function makeBtn(text, yPos, cb)
     return b
 end
 
+-- الحالة العامة
 local espEnabled = false
 local autoWashEnabled = false
+local autoBankEnabled = false
+local undergroundEnabled = false
 local isWashing = false
+local isBanking = false
+local isHopping = false
+local anchorCFrame = nil
 
 local function getHRP()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function setCharacterNoclip(enabled)
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = not enabled
+        end
+    end
 end
 
 local function getAnchorPart(model)
@@ -111,7 +186,9 @@ end
 
 local function looksLikeCar(obj)
     if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
-    if obj:IsDescendantOf(LocalPlayer.Character or workspace) == false then return false end
+    local char = LocalPlayer.Character
+    if char and obj:IsDescendantOf(char) then return false end
+    if not obj:IsDescendantOf(Workspace) then return false end
     if Players:GetPlayerFromCharacter(obj:IsA("Model") and obj or obj.Parent) then return false end
 
     local nameLower = obj.Name:lower()
@@ -159,26 +236,34 @@ local function clearTags()
     end
 end
 
+local function matchesKeywords(str, list)
+    local s = (str or ""):lower()
+    for _, kw in ipairs(list) do
+        if s:find(kw:lower(), 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 local function triggerWashAction()
     if isWashing then return end
     isWashing = true
-    Status.Text = "الحالة: جاري ضغط زر التنظيف..."
+    Status.Text = string.format("الحالة: ضغط التنظيف (%.1fs)...", CONFIG.HoldDuration)
 
     task.spawn(function()
-        -- 1) محاولة تفعيل ProximityPrompt / ClickDetector إن وُجدت
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("ProximityPrompt") and (obj.ActionText:lower():find("wash") or obj.ObjectText:lower():find("wash") or obj.Name:lower():find("wash")) then
+            if obj:IsA("ProximityPrompt") and (matchesKeywords(obj.ActionText, { "wash" }) or matchesKeywords(obj.ObjectText, { "wash" }) or matchesKeywords(obj.Name, { "wash" })) then
                 if fireproximityprompt then
                     pcall(function() fireproximityprompt(obj) end)
                 end
-            elseif obj:IsA("ClickDetector") and obj.Parent and obj.Parent.Name:lower():find("wash") then
+            elseif obj:IsA("ClickDetector") and obj.Parent and matchesKeywords(obj.Parent.Name, { "wash" }) then
                 if fireclickdetector then
                     pcall(function() fireclickdetector(obj) end)
                 end
             end
         end
 
-        -- 2) محاكاة الضغط المستمر على زر HOLD TO WASH في الجوال
         local vp = Camera.ViewportSize
         local x = vp.X * CONFIG.WashButtonPos.X
         local y = vp.Y * CONFIG.WashButtonPos.Y
@@ -205,26 +290,418 @@ local function triggerWashAction()
     end)
 end
 
-makeBtn("كشف السيارات + الاسم: متوقف", 82, function(state, btn)
+local function triggerBankTransfer()
+    if isBanking then return end
+    isBanking = true
+    local prevText = Status.Text
+    Status.Text = "الحالة: جاري التحويل إلى البنك..."
+
+    task.spawn(function()
+        local triggered = false
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("ProximityPrompt") and (matchesKeywords(obj.ActionText, CONFIG.BankKeywords) or matchesKeywords(obj.ObjectText, CONFIG.BankKeywords) or matchesKeywords(obj.Name, CONFIG.BankKeywords)) then
+                if fireproximityprompt then
+                    pcall(function()
+                        fireproximityprompt(obj)
+                        triggered = true
+                    end)
+                end
+            elseif obj:IsA("ClickDetector") and obj.Parent and matchesKeywords(obj.Parent.Name, CONFIG.BankKeywords) then
+                if fireclickdetector then
+                    pcall(function()
+                        fireclickdetector(obj)
+                        triggered = true
+                    end)
+                end
+            end
+        end
+
+        if CONFIG.BankRemotePath ~= "" then
+            local remote = ReplicatedStorage:FindFirstChild(CONFIG.BankRemotePath, true)
+            if remote and remote:IsA("RemoteEvent") then
+                pcall(function()
+                    remote:FireServer()
+                    triggered = true
+                end)
+            end
+        end
+
+        if not triggered then
+            local vp = Camera.ViewportSize
+            local x = vp.X * CONFIG.BankButtonPos.X
+            local y = vp.Y * CONFIG.BankButtonPos.Y
+            pcall(function()
+                VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                task.wait(0.12)
+                VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+            end)
+        end
+
+        task.wait(0.8)
+        if not isWashing then
+            Status.Text = undergroundEnabled and string.format("الحالة: تحت الأرض (-%d)", CONFIG.UndergroundDepth) or prevText
+        end
+        isBanking = false
+    end)
+end
+
+local function fetchHttpRequest(url)
+    local req = (syn and syn.request) or (http and http.request) or http_request or request
+    if not req then return nil end
+    local ok, res = pcall(function()
+        return req({ Url = url, Method = "GET" })
+    end)
+    if ok and res and res.Body then
+        local decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
+        if decoded then
+            return HttpService:JSONDecode(res.Body)
+        end
+    end
+    return nil
+end
+
+local function joinLowPopServer()
+    if isHopping then return end
+    isHopping = true
+    Status.Text = "الحالة: يبحث عن سيرفر شبه فاضي..."
+
+    task.spawn(function()
+        local placeId = game.PlaceId
+        local currentJobId = game.JobId
+        local cursor = ""
+        local bestServer = nil
+        local lowestCount = math.huge
+
+        for _ = 1, 5 do
+            local url = string.format(
+                "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+                placeId,
+                cursor ~= "" and ("&cursor=" .. cursor) or ""
+            )
+            local data = fetchHttpRequest(url)
+            if not data or not data.data then break end
+
+            for _, srv in ipairs(data.data) do
+                local playing = srv.playing or 0
+                local maxPlayers = srv.maxPlayers or 1
+                if srv.id ~= currentJobId and playing > 0 and playing < maxPlayers then
+                    local ratio = playing / maxPlayers
+                    if ratio <= CONFIG.LowPopMaxRatio and playing < lowestCount then
+                        lowestCount = playing
+                        bestServer = srv
+                    elseif not bestServer and playing < lowestCount then
+                        lowestCount = playing
+                        bestServer = srv
+                    end
+                end
+            end
+
+            if data.nextPageCursor then
+                cursor = data.nextPageCursor
+            else
+                break
+            end
+        end
+
+        if bestServer and bestServer.id then
+            Status.Text = string.format("الحالة: دخول سيرفر (%d/%d)...", bestServer.playing, bestServer.maxPlayers)
+            pcall(function()
+                TeleportService:TeleportToPlaceInstance(placeId, bestServer.id, LocalPlayer)
+            end)
+        else
+            Status.Text = "الحالة: تعذر جلب سيرفر شبه فاضي"
+        end
+
+        task.wait(3)
+        isHopping = false
+    end)
+end
+
+local function joinPrivateServer(rawInput)
+    if isHopping then return end
+    isHopping = true
+    Status.Text = "الحالة: محاولة دخول السيرفر الخاص..."
+
+    task.spawn(function()
+        local input = (rawInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        local placeId = game.PlaceId
+
+        if input ~= "" then
+            if setclipboard then
+                pcall(function() setclipboard(input) end)
+            end
+            -- محاولة استخراج JobId أو AccessCode إن وُجد
+            local code = input:match("privateServerLinkCode=([%w%-_]+)") or input:match("code=([%w%-_]+)")
+            if code and TeleportService.TeleportToPrivateServer then
+                local ok = pcall(function()
+                    TeleportService:TeleportToPrivateServer(placeId, code, { LocalPlayer })
+                end)
+                if ok then
+                    Status.Text = "الحالة: جاري النقل للسيرفر الخاص..."
+                    task.wait(3)
+                    isHopping = false
+                    return
+                end
+            end
+        end
+
+        Status.Text = "الحالة: نُسخ الرابط (افتحه من روبلوكس)"
+        task.wait(2.5)
+        isHopping = false
+    end)
+end
+
+-- أزرار التحكم الأساسية
+makeBtn("كشف السيارات + الاسم: متوقف", 32, function(state, btn)
     espEnabled = state
     btn.Text = state and "كشف السيارات + الاسم: شغال ✅" or "كشف السيارات + الاسم: متوقف"
     if not state then clearTags() end
 end)
 
-makeBtn("تنظيف تلقائي عند وصول السيارة: متوقف", 132, function(state, btn)
+makeBtn("تنظيف تلقائي عند وصول السيارة: متوقف", 74, function(state, btn)
     autoWashEnabled = state
     btn.Text = state and "تنظيف تلقائي عند وصول السيارة: شغال ✅" or "تنظيف تلقائي عند وصول السيارة: متوقف"
 end)
 
+makeBtn("تحويل تلقائي إلى البنك: متوقف", 116, function(state, btn)
+    autoBankEnabled = state
+    btn.Text = state and "تحويل تلقائي إلى البنك: شغال ✅" or "تحويل تلقائي إلى البنك: متوقف"
+end)
+
+-- قسم اختيار مدة الضغط
+local HoldPanel = Instance.new("Frame")
+HoldPanel.Size = UDim2.new(0.9, 0, 0, 46)
+HoldPanel.Position = UDim2.new(0.05, 0, 0, 160)
+HoldPanel.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
+HoldPanel.BorderSizePixel = 0
+HoldPanel.Parent = Content
+Instance.new("UICorner", HoldPanel).CornerRadius = UDim.new(0, 10)
+local holdStroke = Instance.new("UIStroke", HoldPanel)
+holdStroke.Color = Color3.fromRGB(120, 60, 200)
+holdStroke.Thickness = 1
+
+local holdMinus = Instance.new("TextButton")
+holdMinus.Size = UDim2.new(0, 48, 0, 34)
+holdMinus.Position = UDim2.new(0.03, 0, 0, 6)
+holdMinus.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+holdMinus.Text = "-0.5"
+holdMinus.TextColor3 = Color3.fromRGB(255, 215, 0)
+holdMinus.Font = Enum.Font.GothamBold
+holdMinus.TextSize = 12
+holdMinus.Parent = HoldPanel
+Instance.new("UICorner", holdMinus).CornerRadius = UDim.new(0, 8)
+
+local holdInput = Instance.new("TextBox")
+holdInput.Size = UDim2.new(0, 146, 0, 34)
+holdInput.Position = UDim2.new(0.24, 0, 0, 6)
+holdInput.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+holdInput.Text = string.format("مدة الضغط: %.1fs", CONFIG.HoldDuration)
+holdInput.TextColor3 = Color3.fromRGB(216, 180, 254)
+holdInput.Font = Enum.Font.GothamBold
+holdInput.TextSize = 12
+holdInput.ClearTextOnFocus = true
+holdInput.Parent = HoldPanel
+Instance.new("UICorner", holdInput).CornerRadius = UDim.new(0, 8)
+
+local holdPlus = Instance.new("TextButton")
+holdPlus.Size = UDim2.new(0, 48, 0, 34)
+holdPlus.Position = UDim2.new(1, -56, 0, 6)
+holdPlus.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+holdPlus.Text = "+0.5"
+holdPlus.TextColor3 = Color3.fromRGB(255, 215, 0)
+holdPlus.Font = Enum.Font.GothamBold
+holdPlus.TextSize = 12
+holdPlus.Parent = HoldPanel
+Instance.new("UICorner", holdPlus).CornerRadius = UDim.new(0, 8)
+
+local function setHoldDuration(val)
+    local rounded = math.floor(val * 10 + 0.5) / 10
+    local clamped = math.clamp(rounded, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration)
+    CONFIG.HoldDuration = clamped
+    holdInput.Text = string.format("مدة الضغط: %.1fs", clamped)
+end
+
+holdMinus.MouseButton1Click:Connect(function() setHoldDuration(CONFIG.HoldDuration - 0.5) end)
+holdPlus.MouseButton1Click:Connect(function() setHoldDuration(CONFIG.HoldDuration + 0.5) end)
+holdInput.FocusLost:Connect(function()
+    local num = tonumber(holdInput.Text:match("%d+%.?%d*"))
+    setHoldDuration(num or CONFIG.HoldDuration)
+end)
+
+-- قسم النزول تحت الأرض وتحديد العمق
+local DepthPanel = Instance.new("Frame")
+DepthPanel.Size = UDim2.new(0.9, 0, 0, 92)
+DepthPanel.Position = UDim2.new(0.05, 0, 0, 212)
+DepthPanel.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
+DepthPanel.BorderSizePixel = 0
+DepthPanel.Parent = Content
+Instance.new("UICorner", DepthPanel).CornerRadius = UDim.new(0, 10)
+local depthStroke = Instance.new("UIStroke", DepthPanel)
+depthStroke.Color = Color3.fromRGB(120, 60, 200)
+depthStroke.Thickness = 1
+
+local undergroundBtn = Instance.new("TextButton")
+undergroundBtn.Size = UDim2.new(0.94, 0, 0, 36)
+undergroundBtn.Position = UDim2.new(0.03, 0, 0, 6)
+undergroundBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
+undergroundBtn.Text = "النزول تحت الأرض: متوقف"
+undergroundBtn.TextColor3 = Color3.fromRGB(248, 245, 255)
+undergroundBtn.TextSize = 12.5
+undergroundBtn.Font = Enum.Font.GothamSemibold
+undergroundBtn.Parent = DepthPanel
+Instance.new("UICorner", undergroundBtn).CornerRadius = UDim.new(0, 8)
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 44, 0, 34)
+minusBtn.Position = UDim2.new(0.03, 0, 0, 50)
+minusBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+minusBtn.Text = "-2"
+minusBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 13
+minusBtn.Parent = DepthPanel
+Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 8)
+
+local depthInput = Instance.new("TextBox")
+depthInput.Size = UDim2.new(0, 154, 0, 34)
+depthInput.Position = UDim2.new(0.23, 0, 0, 50)
+depthInput.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+depthInput.Text = "العمق: " .. tostring(CONFIG.UndergroundDepth) .. " studs"
+depthInput.TextColor3 = Color3.fromRGB(216, 180, 254)
+depthInput.Font = Enum.Font.GothamBold
+depthInput.TextSize = 12
+depthInput.ClearTextOnFocus = true
+depthInput.Parent = DepthPanel
+Instance.new("UICorner", depthInput).CornerRadius = UDim.new(0, 8)
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 44, 0, 34)
+plusBtn.Position = UDim2.new(1, -56, 0, 50)
+plusBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+plusBtn.Text = "+2"
+plusBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 13
+plusBtn.Parent = DepthPanel
+Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 8)
+
+local function setDepth(val)
+    local clamped = math.clamp(math.floor(val), CONFIG.MinDepth, CONFIG.MaxDepth)
+    CONFIG.UndergroundDepth = clamped
+    depthInput.Text = "العمق: " .. tostring(clamped) .. " studs"
+end
+
+minusBtn.MouseButton1Click:Connect(function() setDepth(CONFIG.UndergroundDepth - 2) end)
+plusBtn.MouseButton1Click:Connect(function() setDepth(CONFIG.UndergroundDepth + 2) end)
+depthInput.FocusLost:Connect(function()
+    local num = tonumber(depthInput.Text:match("%d+"))
+    setDepth(num or CONFIG.UndergroundDepth)
+end)
+
+undergroundBtn.MouseButton1Click:Connect(function()
+    undergroundEnabled = not undergroundEnabled
+    local hrp = getHRP()
+
+    if undergroundEnabled then
+        if hrp then anchorCFrame = hrp.CFrame end
+        setCharacterNoclip(true)
+        undergroundBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
+        undergroundBtn.Text = "النزول تحت الأرض: شغال ✅"
+        Status.Text = string.format("الحالة: تحت الأرض (-%d)", CONFIG.UndergroundDepth)
+    else
+        setCharacterNoclip(false)
+        undergroundBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
+        undergroundBtn.Text = "النزول تحت الأرض: متوقف"
+        if hrp and anchorCFrame then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.CFrame = anchorCFrame + Vector3.new(0, 2, 0)
+        end
+        anchorCFrame = nil
+        Status.Text = "الحالة: تم الصعود للسطح"
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if not undergroundEnabled then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    if not anchorCFrame then anchorCFrame = hrp.CFrame end
+    setCharacterNoclip(true)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.CFrame = anchorCFrame - Vector3.new(0, CONFIG.UndergroundDepth, 0)
+end)
+
+-- قسم السيرفرات (شبه فاضية + خاصة)
+local ServerPanel = Instance.new("Frame")
+ServerPanel.Size = UDim2.new(0.9, 0, 0, 96)
+ServerPanel.Position = UDim2.new(0.05, 0, 0, 310)
+ServerPanel.BackgroundColor3 = Color3.fromRGB(18, 15, 28)
+ServerPanel.BorderSizePixel = 0
+ServerPanel.Parent = Content
+Instance.new("UICorner", ServerPanel).CornerRadius = UDim.new(0, 10)
+local srvStroke = Instance.new("UIStroke", ServerPanel)
+srvStroke.Color = Color3.fromRGB(120, 60, 200)
+srvStroke.Thickness = 1
+
+local lowPopBtn = Instance.new("TextButton")
+lowPopBtn.Size = UDim2.new(0.94, 0, 0, 36)
+lowPopBtn.Position = UDim2.new(0.03, 0, 0, 6)
+lowPopBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+lowPopBtn.Text = "دخول سيرفر شبه فاضي (Low-Pop)"
+lowPopBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+lowPopBtn.Font = Enum.Font.GothamBold
+lowPopBtn.TextSize = 12
+lowPopBtn.Parent = ServerPanel
+Instance.new("UICorner", lowPopBtn).CornerRadius = UDim.new(0, 8)
+lowPopBtn.MouseButton1Click:Connect(joinLowPopServer)
+
+local privInput = Instance.new("TextBox")
+privInput.Size = UDim2.new(0.62, 0, 0, 36)
+privInput.Position = UDim2.new(0.03, 0, 0, 50)
+privInput.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+privInput.PlaceholderText = "رابط/كود سيرفر خاص"
+privInput.Text = CONFIG.PrivateServerLink
+privInput.TextColor3 = Color3.fromRGB(216, 180, 254)
+privInput.Font = Enum.Font.GothamMedium
+privInput.TextSize = 11
+privInput.ClearTextOnFocus = false
+privInput.Parent = ServerPanel
+Instance.new("UICorner", privInput).CornerRadius = UDim.new(0, 8)
+
+local privBtn = Instance.new("TextButton")
+privBtn.Size = UDim2.new(0.30, 0, 0, 36)
+privBtn.Position = UDim2.new(0.67, 0, 0, 50)
+privBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
+privBtn.Text = "سيرفر خاص"
+privBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+privBtn.Font = Enum.Font.GothamBold
+privBtn.TextSize = 11.5
+privBtn.Parent = ServerPanel
+Instance.new("UICorner", privBtn).CornerRadius = UDim.new(0, 8)
+privBtn.MouseButton1Click:Connect(function()
+    joinPrivateServer(privInput.Text)
+end)
+
 local Footer = Instance.new("TextLabel")
-Footer.Size = UDim2.new(1, 0, 0, 24)
-Footer.Position = UDim2.new(0, 0, 1, -26)
+Footer.Size = UDim2.new(1, 0, 0, 22)
+Footer.Position = UDim2.new(0, 0, 1, -24)
 Footer.BackgroundTransparency = 1
 Footer.Text = "A_1g | Delta Car Wash Helper"
 Footer.TextColor3 = Color3.fromRGB(192, 132, 252)
 Footer.TextSize = 11
 Footer.Font = Enum.Font.GothamMedium
-Footer.Parent = Frame
+Footer.Parent = Content
+
+-- حلقة التحويل التلقائي للبنك
+task.spawn(function()
+    while true do
+        task.wait(CONFIG.BankInterval)
+        if autoBankEnabled then
+            triggerBankTransfer()
+        end
+    end
+end)
 
 -- حلقة الرصد والتنظيف
 task.spawn(function()
@@ -241,10 +718,7 @@ task.spawn(function()
                 if anchor then
                     local dist = (anchor.Position - hrp.Position).Magnitude
                     if dist <= CONFIG.DetectRadius then
-                        if dist < nearestWashDist then
-                            nearestWashDist = dist
-                        end
-
+                        if dist < nearestWashDist then nearestWashDist = dist end
                         if espEnabled then
                             local gui = ensureBillboard(obj, anchor)
                             activeIds[gui.Name] = true
@@ -260,15 +734,13 @@ task.spawn(function()
 
         if espEnabled then
             for _, tag in ipairs(TagFolder:GetChildren()) do
-                if not activeIds[tag.Name] then
-                    tag:Destroy()
-                end
+                if not activeIds[tag.Name] then tag:Destroy() end
             end
         end
 
         if autoWashEnabled and nearestWashDist <= CONFIG.WashTriggerRadius then
             triggerWashAction()
-        elseif autoWashEnabled and not isWashing then
+        elseif autoWashEnabled and not isWashing and not isBanking and not undergroundEnabled then
             Status.Text = "الحالة: يراقب قدوم السيارة..."
         end
     end
