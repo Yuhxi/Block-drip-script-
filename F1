@@ -1,25 +1,493 @@
 -- ==========================================================
--- A_1g | AI CHAT MODULE (Gemini / OpenAI + Offline Fallback)
+-- A_1g | CAR ESP + AUTO WASH + AUTO BANK + OMEGA 200K + AI CHAT
+-- Executor: Delta (Mobile) | Language: Luau
 -- ==========================================================
 
-CONFIG.AIProvider = CONFIG.AIProvider or "gemini" -- "gemini" | "openai"
-CONFIG.AIModel = CONFIG.AIModel or "gemini-2.5-flash"
-CONFIG.AIApiKey = CONFIG.AIApiKey or ""
-CONFIG.AILastReply = CONFIG.AILastReply or "جاهز للدردشة معك."
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ----------------------------------------------------------
+-- الإعدادات الرئيسية (محفوظة في JSON + ذاكرة مؤقتة)
+-- ----------------------------------------------------------
+local CONFIG = {
+    DetectRadius = 90,
+    WashTriggerRadius = 24,
+    HoldDuration = 6.5,
+    MinHoldDuration = 1.0,
+    MaxHoldDuration = 20.0,
+    WashButtonPos = Vector2.new(0.87, 0.61),
+    CarKeywords = { "car", "vehicle", "sedan", "truck", "suv", "civic", "wash", "dirty", "cullinan", "hurricane" },
+
+    -- إعدادات البنك
+    BankInterval = 20,
+    BankButtonPos = Vector2.new(0.50, 0.80),
+    BankKeywords = { "bank", "deposit", "atm", "transfer", "بنك", "ايداع", "تحويل" },
+    BankRemotePath = "",
+
+    -- إعدادات النزول تحت الأرض
+    UndergroundDepth = 12,
+    MinDepth = 2,
+    MaxDepth = 80,
+
+    -- حفظ المكان
+    SavedCFrame = nil,
+
+    -- بكج أوميغا + الحظ التاريخي + صرف 200K (محلي للعرض والتتبع)
+    OmegaMode = "Historical", -- "Historical" | "CullinanFocus"
+    OmegaDetectedName = "Omega Crate",
+    OmegaPityCount = 0,
+    OmegaTotalPulls = 0,
+    OmegaRarePulls = 0,
+    OmegaLastPull = "لا يوجد",
+    OmegaHistoricalBoost = 0.0,
+    OmegaSkipAnimation = true,
+    Omega200kCost = 200000,
+    LocalCash = 0,
+    OmegaPool = {
+        { name = "Omega Cullinan", rarity = "تاريخي (Mythic)", baseChance = 0.05 },
+        { name = "Omega Phantom GT", rarity = "تاريخي (Mythic)", baseChance = 0.05 },
+        { name = "Omega Eclipse V12", rarity = "نادر جداً (Ultra Rare)", baseChance = 0.12 },
+        { name = "Omega Apex Cyber", rarity = "نادر (Rare)", baseChance = 0.25 },
+        { name = "Omega Street R", rarity = "عادي (Common)", baseChance = 0.53 },
+    },
+
+    -- إعدادات دردشة AI
+    AIProvider = "gemini", -- "gemini" | "openai"
+    AIModel = "gemini-2.5-flash",
+    AIApiKey = "",
+    AILastReply = "جاهز للدردشة معك.",
+}
+
+local CONFIG_FILE = "A_1g_CarWash_Config.json"
+local MemoryConfigCache = nil
+
+local function cframeToTable(cf)
+    return typeof(cf) == "CFrame" and { cf:GetComponents() } or nil
+end
+
+local function tableToCFrame(t)
+    return (type(t) == "table" and #t == 12) and CFrame.new(unpack(t)) or nil
+end
+
+local function serializeConfig()
+    return {
+        DetectRadius = CONFIG.DetectRadius,
+        WashTriggerRadius = CONFIG.WashTriggerRadius,
+        HoldDuration = CONFIG.HoldDuration,
+        WashButtonPos = { CONFIG.WashButtonPos.X, CONFIG.WashButtonPos.Y },
+        BankInterval = CONFIG.BankInterval,
+        BankButtonPos = { CONFIG.BankButtonPos.X, CONFIG.BankButtonPos.Y },
+        BankRemotePath = CONFIG.BankRemotePath,
+        UndergroundDepth = CONFIG.UndergroundDepth,
+        SavedCFrame = cframeToTable(CONFIG.SavedCFrame),
+        OmegaMode = CONFIG.OmegaMode,
+        OmegaPityCount = CONFIG.OmegaPityCount,
+        OmegaTotalPulls = CONFIG.OmegaTotalPulls,
+        OmegaRarePulls = CONFIG.OmegaRarePulls,
+        OmegaLastPull = CONFIG.OmegaLastPull,
+        OmegaHistoricalBoost = CONFIG.OmegaHistoricalBoost,
+        OmegaSkipAnimation = CONFIG.OmegaSkipAnimation,
+        LocalCash = CONFIG.LocalCash,
+        AIProvider = CONFIG.AIProvider,
+        AIModel = CONFIG.AIModel,
+        AIApiKey = CONFIG.AIApiKey,
+        AILastReply = CONFIG.AILastReply,
+    }
+end
+
+local function applyConfigData(data)
+    if type(data) ~= "table" then return false end
+    if type(data.DetectRadius) == "number" then CONFIG.DetectRadius = data.DetectRadius end
+    if type(data.WashTriggerRadius) == "number" then CONFIG.WashTriggerRadius = data.WashTriggerRadius end
+    if type(data.HoldDuration) == "number" then
+        CONFIG.HoldDuration = math.clamp(data.HoldDuration, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration)
+    end
+    if type(data.WashButtonPos) == "table" and #data.WashButtonPos == 2 then
+        CONFIG.WashButtonPos = Vector2.new(data.WashButtonPos[1], data.WashButtonPos[2])
+    end
+    if type(data.BankInterval) == "number" then CONFIG.BankInterval = data.BankInterval end
+    if type(data.BankButtonPos) == "table" and #data.BankButtonPos == 2 then
+        CONFIG.BankButtonPos = Vector2.new(data.BankButtonPos[1], data.BankButtonPos[2])
+    end
+    if type(data.BankRemotePath) == "string" then CONFIG.BankRemotePath = data.BankRemotePath end
+    if type(data.UndergroundDepth) == "number" then
+        CONFIG.UndergroundDepth = math.clamp(math.floor(data.UndergroundDepth), CONFIG.MinDepth, CONFIG.MaxDepth)
+    end
+    if type(data.OmegaMode) == "string" then CONFIG.OmegaMode = data.OmegaMode end
+    if type(data.OmegaPityCount) == "number" then CONFIG.OmegaPityCount = math.max(0, math.floor(data.OmegaPityCount)) end
+    if type(data.OmegaTotalPulls) == "number" then CONFIG.OmegaTotalPulls = math.max(0, math.floor(data.OmegaTotalPulls)) end
+    if type(data.OmegaRarePulls) == "number" then CONFIG.OmegaRarePulls = math.max(0, math.floor(data.OmegaRarePulls)) end
+    if type(data.OmegaLastPull) == "string" then CONFIG.OmegaLastPull = data.OmegaLastPull end
+    if type(data.OmegaHistoricalBoost) == "number" then
+        CONFIG.OmegaHistoricalBoost = math.clamp(data.OmegaHistoricalBoost, 0, 0.45)
+    end
+    if type(data.OmegaSkipAnimation) == "boolean" then CONFIG.OmegaSkipAnimation = data.OmegaSkipAnimation end
+    if type(data.LocalCash) == "number" then CONFIG.LocalCash = math.max(0, math.floor(data.LocalCash)) end
+    if type(data.AIProvider) == "string" then CONFIG.AIProvider = data.AIProvider end
+    if type(data.AIModel) == "string" then CONFIG.AIModel = data.AIModel end
+    if type(data.AIApiKey) == "string" then CONFIG.AIApiKey = data.AIApiKey end
+    if type(data.AILastReply) == "string" then CONFIG.AILastReply = data.AILastReply end
+    local savedCF = tableToCFrame(data.SavedCFrame)
+    if savedCF then CONFIG.SavedCFrame = savedCF end
+    return true
+end
+
+local function saveConfig()
+    local payload = serializeConfig()
+    MemoryConfigCache = payload
+    if writefile then
+        local ok = pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(payload)) end)
+        return ok
+    end
+    return true
+end
+
+local function loadConfig()
+    if isfile and readfile then
+        local ok, raw = pcall(function() return isfile(CONFIG_FILE) and readfile(CONFIG_FILE) or nil end)
+        if ok and raw and raw ~= "" then
+            local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+            if decOk and applyConfigData(decoded) then
+                MemoryConfigCache = decoded
+                return true
+            end
+        end
+    end
+    if MemoryConfigCache then return applyConfigData(MemoryConfigCache) end
+    return false
+end
+
+loadConfig()
+
+-- تنظيف الواجهات واللوحات السابقة
+for _, name in ipairs({ "A_1g_CarWashHub", "A_1g_CarTags", "A_1g_AIChatGui" }) do
+    local old = CoreGui:FindFirstChild(name)
+    if old then old:Destroy() end
+end
+
+local TagFolder = Instance.new("Folder")
+TagFolder.Name = "A_1g_CarTags"
+TagFolder.Parent = CoreGui
+
+-- ----------------------------------------------------------
+-- بناء الواجهة الرئيسية
+-- ----------------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "A_1g_CarWashHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 326, 0, 786)
+Frame.Position = UDim2.new(0.03, 0, 0.02, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(11, 10, 17)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 16)
+
+local mainStroke = Instance.new("UIStroke", Frame)
+mainStroke.Color = Color3.fromRGB(168, 85, 247)
+mainStroke.Thickness = 2
+
+local mainGrad = Instance.new("UIGradient", Frame)
+mainGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 14, 28)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(9, 9, 14)),
+})
+mainGrad.Rotation = 90
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 44)
+Title.BackgroundColor3 = Color3.fromRGB(24, 16, 38)
+Title.Text = "⚡ A_1g | OMEGA 200K + WASH + AI"
+Title.TextColor3 = Color3.fromRGB(255, 215, 0)
+Title.TextSize = 13
+Title.Font = Enum.Font.GothamBold
+Title.Parent = Frame
+Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 16)
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(0.94, 0, 0, 24)
+Status.Position = UDim2.new(0.03, 0, 0, 48)
+Status.BackgroundTransparency = 1
+Status.Text = CONFIG.SavedCFrame and "الحالة: جاهز (مكان محفوظ)" or "الحالة: بانتظار التفعيل"
+Status.TextColor3 = Color3.fromRGB(216, 180, 254)
+Status.TextSize = 11.5
+Status.Font = Enum.Font.GothamMedium
+Status.Parent = Frame
+
+local espEnabled, autoWashEnabled, autoBankEnabled, undergroundEnabled = false, false, false, false
+local isWashing, isBanking = false, false
+local washStartedAt = 0
+local anchorCFrame = nil
+
+local function getHRP()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function setCharacterNoclip(enabled)
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then part.CanCollide = not enabled end
+    end
+end
+
+local function getAnchorPart(model)
+    if model:IsA("BasePart") then return model end
+    if model.PrimaryPart then return model.PrimaryPart end
+    return model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function matchesKeywords(str, list)
+    local s = tostring(str or ""):lower()
+    for _, kw in ipairs(list) do
+        if s:find(tostring(kw):lower(), 1, true) then return true end
+    end
+    return false
+end
+
+local function looksLikeCar(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then return false end
+    local char = LocalPlayer.Character
+    if char and obj:IsDescendantOf(char) then return false end
+    if not obj:IsDescendantOf(Workspace) then return false end
+    if Players:GetPlayerFromCharacter(obj:IsA("Model") and obj or obj.Parent) then return false end
+    if matchesKeywords(obj.Name, CONFIG.CarKeywords) then return true end
+    if obj:IsA("Model") and obj:FindFirstChildWhichIsA("VehicleSeat", true) then return true end
+    return false
+end
+
+local function ensureBillboard(car, anchor)
+    local tagName = "Tag_" .. tostring(car:GetDebugId())
+    local gui = TagFolder:FindFirstChild(tagName)
+    if not gui then
+        gui = Instance.new("BillboardGui")
+        gui.Name = tagName; gui.Adornee = anchor; gui.Size = UDim2.new(0, 190, 0, 44)
+        gui.StudsOffset = Vector3.new(0, 5.5, 0); gui.AlwaysOnTop = true; gui.Parent = TagFolder
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = "Label"; lbl.Size = UDim2.new(1, 0, 1, 0); lbl.BackgroundColor3 = Color3.fromRGB(12, 10, 18)
+        lbl.BackgroundTransparency = 0.25; lbl.TextColor3 = Color3.fromRGB(255, 215, 0)
+        lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 13; lbl.Parent = gui
+        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 8)
+    end
+    return gui
+end
+
+-- ----------------------------------------------------------
+-- قراءة وتنسيق الفلوس المحلية
+-- ----------------------------------------------------------
+local function readLocalCash()
+    local ls = LocalPlayer:FindFirstChild("leaderstats")
+    if ls then
+        for _, stat in ipairs(ls:GetChildren()) do
+            if matchesKeywords(stat.Name, { "cash", "money", "wallet", "hand", "فلوس", "كاش" }) then
+                local n = tonumber(tostring(stat.Value):gsub("[^%d%.]", ""))
+                if n then
+                    CONFIG.LocalCash = math.floor(n)
+                    return CONFIG.LocalCash
+                end
+            end
+        end
+    end
+
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, lbl in ipairs(pg:GetDescendants()) do
+            if lbl:IsA("TextLabel") and lbl.Visible then
+                local matchVal = lbl.Text:match("(%d[%d,]+)")
+                if matchVal and matchesKeywords(lbl.Name .. " " .. lbl.Text, { "cash", "hand", "money", "$" }) then
+                    local n = tonumber(matchVal:gsub(",", ""))
+                    if n then
+                        CONFIG.LocalCash = math.floor(n)
+                        return CONFIG.LocalCash
+                    end
+                end
+            end
+        end
+    end
+
+    return CONFIG.LocalCash
+end
+
+local function formatMoney(n)
+    local s = tostring(math.floor(tonumber(n) or 0))
+    while true do
+        local k
+        s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+        if k == 0 then break end
+    end
+    return "$" .. s
+end
+
+-- ----------------------------------------------------------
+-- التعرف على اسم البكج الظاهر
+-- ----------------------------------------------------------
+local function detectCrateAndCarName()
+    local detected = "Omega Crate"
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, lbl in ipairs(pg:GetDescendants()) do
+            if lbl:IsA("TextLabel") and lbl.Visible and #lbl.Text >= 3 and #lbl.Text <= 32 then
+                if matchesKeywords(lbl.Text, { "omega", "crate", "box", "cullinan", "hurricane", "phantom", "eclipse" }) then
+                    detected = lbl.Text
+                    break
+                end
+            end
+        end
+    end
+    CONFIG.OmegaDetectedName = detected
+    return detected
+end
+
+-- ----------------------------------------------------------
+-- ضغط الغسيل مع فك إجباري لمنع التعليق
+-- ----------------------------------------------------------
+local function sendInput(x, y, isDown)
+    pcall(function() VirtualInputManager:SendMouseButtonEvent(x, y, 0, isDown, game, 0) end)
+    pcall(function()
+        if VirtualInputManager.SendTouchEvent then
+            VirtualInputManager:SendTouchEvent(77, isDown and Enum.UserInputState.Begin or Enum.UserInputState.End, x, y)
+        end
+    end)
+end
+
+local function forceReleaseWash()
+    local vp = Camera.ViewportSize
+    sendInput(vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y, false)
+    isWashing = false
+end
+
+local function triggerWashAction()
+    if isWashing and (os.clock() - washStartedAt) > (CONFIG.HoldDuration + 4) then
+        forceReleaseWash()
+    end
+    if isWashing then return end
+
+    isWashing = true
+    washStartedAt = os.clock()
+    Status.Text = string.format("الحالة: ضغط التنظيف (%.1fs)...", CONFIG.HoldDuration)
+
+    task.spawn(function()
+        local vp = Camera.ViewportSize
+        local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
+        sendInput(x, y, false)
+        task.wait(0.05)
+        sendInput(x, y, true)
+
+        local deadline = os.clock() + CONFIG.HoldDuration
+        while os.clock() < deadline do
+            local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+            if tool then pcall(function() tool:Activate() end) end
+            task.wait(0.25)
+        end
+
+        forceReleaseWash()
+        Status.Text = "الحالة: اكتمل التنظيف ✅"
+    end)
+end
+
+-- ----------------------------------------------------------
+-- الحظ التاريخي + سحب البكج + صرف 200K (محلي)
+-- ----------------------------------------------------------
+local function getEffectiveRareBoost()
+    local pityBonus = math.min(CONFIG.OmegaPityCount * 0.035, 0.35)
+    return math.clamp(CONFIG.OmegaHistoricalBoost + pityBonus, 0, 0.65)
+end
+
+local function rollOmegaCrate(forceSkip)
+    detectCrateAndCarName()
+    CONFIG.OmegaTotalPulls += 1
+
+    local picked
+    if CONFIG.OmegaMode == "CullinanFocus" then
+        picked = { name = "Omega Cullinan", rarity = "تاريخي (Mythic) [خيار ثاني]" }
+        CONFIG.OmegaRarePulls += 1
+        CONFIG.OmegaPityCount = 0
+        CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.015, 0, 0.45)
+    else
+        local boost = getEffectiveRareBoost()
+        local pityGuarantee = CONFIG.OmegaPityCount >= 12
+        local weighted, totalW = {}, 0
+
+        for _, item in ipairs(CONFIG.OmegaPool) do
+            local isRare = item.rarity:find("تاريخي") or item.rarity:find("نادر")
+            local w = item.baseChance
+            if isRare then
+                w = w + (boost * (item.name == "Omega Cullinan" and 0.55 or 0.35))
+            else
+                w = math.max(0.05, w - boost)
+            end
+            if pityGuarantee and not isRare then w = 0 end
+            totalW += w
+            table.insert(weighted, { item = item, weight = w })
+        end
+
+        local roll = math.random() * math.max(totalW, 0.0001)
+        local acc = 0
+        picked = weighted[#weighted].item
+        for _, entry in ipairs(weighted) do
+            acc += entry.weight
+            if roll <= acc then picked = entry.item; break end
+        end
+
+        local isRarePicked = picked.rarity:find("تاريخي") or picked.rarity:find("نادر")
+        if isRarePicked then
+            CONFIG.OmegaRarePulls += 1
+            CONFIG.OmegaPityCount = 0
+            CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.015, 0, 0.45)
+        else
+            CONFIG.OmegaPityCount += 1
+            CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.025, 0, 0.45)
+        end
+    end
+
+    local suffix = (forceSkip or CONFIG.OmegaSkipAnimation) and " | SKIP" or ""
+    CONFIG.OmegaLastPull = string.format("%s [%s]%s", picked.name, picked.rarity, suffix)
+    saveConfig()
+    return picked
+end
+
+local function openOmega200kInstant()
+    local cost = CONFIG.Omega200kCost
+    local cash = readLocalCash()
+    if cash < cost then
+        Status.Text = string.format("الحالة: رصيدك %s (مطلوب $200,000)", formatMoney(cash))
+        return nil
+    end
+    CONFIG.LocalCash = cash - cost
+    local picked = rollOmegaCrate(true)
+    CONFIG.OmegaLastPull = string.format("%s (-200K | INSTANT)", picked.name)
+    saveConfig()
+    return picked
+end
+
+-- ----------------------------------------------------------
+-- وحدة دردشة AI (Gemini / OpenAI + رد محلي تلقائي)
+-- ----------------------------------------------------------
 local function getHttpRequest()
     return (syn and syn.request) or (http and http.request) or http_request or request
 end
 
 local function buildLocalFallbackReply(promptText)
-    local cash = type(readLocalCash) == "function" and readLocalCash() or (CONFIG.LocalCash or 0)
+    local cash = readLocalCash()
     local q = tostring(promptText or ""):lower()
     if q:find("كوليفان") or q:find("cullinan") or q:find("بكج") then
-        return string.format("وضع أوميغا الحالي: %s | آخر سحب: %s", CONFIG.OmegaMode, CONFIG.OmegaLastPull)
+        return string.format("وضع أوميغا: %s | آخر سحب: %s", CONFIG.OmegaMode, CONFIG.OmegaLastPull)
     elseif q:find("فلوس") or q:find("بنك") or q:find("200") then
-        return string.format("الرصيد المحلي: $%d | تكلفة 200K: $%d", cash, CONFIG.Omega200kCost or 200000)
+        return string.format("الرصيد المحلي: %s | تكلفة 200K: $200,000", formatMoney(cash))
     end
-    return string.format("رد محلي: مدة الضغط %.1fs | العمق %d | الحظ +%d%%", CONFIG.HoldDuration, CONFIG.UndergroundDepth, math.floor((CONFIG.OmegaHistoricalBoost or 0) * 100))
+    return string.format("رد محلي: الضغط %.1fs | العمق %d | الحظ +%d%%", CONFIG.HoldDuration, CONFIG.UndergroundDepth, math.floor((CONFIG.OmegaHistoricalBoost or 0) * 100))
 end
 
 local function requestAIChat(promptText, onReply)
@@ -33,7 +501,7 @@ local function requestAIChat(promptText, onReply)
     if not req or CONFIG.AIApiKey == "" then
         local fb = buildLocalFallbackReply(cleanPrompt)
         CONFIG.AILastReply = fb
-        onReply(fb .. " (محلي - أضف API Key للربط المباشر)")
+        onReply(fb .. " (محلي)")
         return
     end
 
@@ -87,12 +555,230 @@ local function requestAIChat(promptText, onReply)
 
         local finalReply = reply and tostring(reply):sub(1, 220) or buildLocalFallbackReply(cleanPrompt)
         CONFIG.AILastReply = finalReply
-        if type(saveConfig) == "function" then pcall(saveConfig) end
+        saveConfig()
         onReply(finalReply)
     end)
 end
 
--- نافذة الدردشة العائمة
+-- ----------------------------------------------------------
+-- عناصر الواجهة
+-- ----------------------------------------------------------
+local function makeToggle(text, yPos, cb)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0.92, 0, 0, 38)
+    b.Position = UDim2.new(0.04, 0, 0, yPos)
+    b.BackgroundColor3 = Color3.fromRGB(24, 20, 36)
+    b.Text = text; b.TextColor3 = Color3.fromRGB(248, 245, 255); b.TextSize = 12; b.Font = Enum.Font.GothamSemibold; b.Parent = Frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+    local s = Instance.new("UIStroke", b); s.Color = Color3.fromRGB(120, 60, 200); s.Thickness = 1.2
+    local state = false
+    b.MouseButton1Click:Connect(function()
+        state = not state
+        b.BackgroundColor3 = state and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(24, 20, 36)
+        s.Color = state and Color3.fromRGB(255, 215, 0) or Color3.fromRGB(120, 60, 200)
+        cb(state, b)
+    end)
+    return b
+end
+
+local function makeActionBtn(text, xScale, wScale, yPos, cb)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(wScale, 0, 0, 36)
+    b.Position = UDim2.new(xScale, 0, 0, yPos)
+    b.BackgroundColor3 = Color3.fromRGB(42, 24, 68)
+    b.Text = text; b.TextColor3 = Color3.fromRGB(255, 215, 0); b.TextSize = 11.5; b.Font = Enum.Font.GothamBold; b.Parent = Frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+    b.MouseButton1Click:Connect(function() cb(b) end)
+    return b
+end
+
+makeToggle("كشف السيارات + الاسم: متوقف", 76, function(st, b)
+    espEnabled = st
+    b.Text = st and "كشف السيارات + الاسم: شغال ✅" or "كشف السيارات + الاسم: متوقف"
+    if not st then TagFolder:ClearAllChildren() end
+end)
+
+makeToggle("تنظيف تلقائي عند الوصول: متوقف", 118, function(st, b)
+    autoWashEnabled = st
+    b.Text = st and "تنظيف تلقائي عند الوصول: شغال ✅" or "تنظيف تلقائي عند الوصول: متوقف"
+end)
+
+makeToggle("تحويل تلقائي للبنك: متوقف", 160, function(st, b)
+    autoBankEnabled = st
+    b.Text = st and "تحويل تلقائي للبنك: شغال ✅" or "تحويل تلقائي للبنك: متوقف"
+end)
+
+makeToggle("النزول تحت الأرض: متوقف", 202, function(st, b)
+    undergroundEnabled = st
+    local hrp = getHRP()
+    if st then
+        if hrp then anchorCFrame = hrp.CFrame end
+        setCharacterNoclip(true)
+        b.Text = "النزول تحت الأرض: شغال ✅"
+    else
+        setCharacterNoclip(false)
+        if hrp and anchorCFrame then hrp.CFrame = anchorCFrame + Vector3.new(0, 2, 0) end
+        anchorCFrame = nil
+        b.Text = "النزول تحت الأرض: متوقف"
+    end
+end)
+
+makeActionBtn("📌 حفظ المكان", 0.04, 0.45, 248, function()
+    local hrp = getHRP()
+    if not hrp then Status.Text = "الحالة: الشخصية غير جاهزة"; return end
+    CONFIG.SavedCFrame = hrp.CFrame
+    if undergroundEnabled then anchorCFrame = hrp.CFrame end
+    Status.Text = saveConfig() and "الحالة: تم حفظ المكان ✅" or "الحالة: حُفظ في الذاكرة"
+end)
+
+makeActionBtn("🚀 انتقال للمكان", 0.51, 0.45, 248, function()
+    local hrp = getHRP()
+    if not hrp or not CONFIG.SavedCFrame then Status.Text = "الحالة: احفظ المكان أولاً"; return end
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.CFrame = CONFIG.SavedCFrame + Vector3.new(0, 2, 0)
+    if undergroundEnabled then anchorCFrame = CONFIG.SavedCFrame end
+    Status.Text = "الحالة: تم الانتقال ✅"
+end)
+
+makeActionBtn("💾 حفظ الإعدادات", 0.04, 0.45, 290, function()
+    Status.Text = saveConfig() and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل الحفظ"
+end)
+
+makeActionBtn("📂 تحميل الإعدادات", 0.51, 0.45, 290, function()
+    Status.Text = loadConfig() and "الحالة: تم تحميل الإعدادات ✅" or "الحالة: لا يوجد حفظ"
+end)
+
+-- لوحة بكج أوميغا المدمجة
+local OmegaPanel = Instance.new("Frame")
+OmegaPanel.Size = UDim2.new(0.92, 0, 0, 326)
+OmegaPanel.Position = UDim2.new(0.04, 0, 0, 338)
+OmegaPanel.BackgroundColor3 = Color3.fromRGB(20, 14, 34)
+OmegaPanel.Parent = Frame
+Instance.new("UICorner", OmegaPanel).CornerRadius = UDim.new(0, 14)
+local omegaStroke = Instance.new("UIStroke", OmegaPanel); omegaStroke.Color = Color3.fromRGB(255, 215, 0); omegaStroke.Thickness = 1.3
+
+local omegaInfo = Instance.new("TextLabel")
+omegaInfo.Size = UDim2.new(0.94, 0, 0, 96)
+omegaInfo.Position = UDim2.new(0.03, 0, 0, 6)
+omegaInfo.BackgroundTransparency = 1
+omegaInfo.TextWrapped = true
+omegaInfo.TextXAlignment = Enum.TextXAlignment.Right
+omegaInfo.TextColor3 = Color3.fromRGB(245, 235, 255)
+omegaInfo.Font = Enum.Font.GothamBold
+omegaInfo.TextSize = 11
+omegaInfo.Parent = OmegaPanel
+
+local function refreshOmegaText()
+    local boostPct = math.floor(getEffectiveRareBoost() * 100)
+    local cashText = formatMoney(readLocalCash())
+    omegaInfo.Text = string.format(
+        "🌌 البكج: %s | الوضع: %s\n🍀 حظ تاريخي: +%d%% (Pity: %d/12) | 💰 %s\n🚗 آخر سحب: %s\n📊 النوادر: %d/%d",
+        CONFIG.OmegaDetectedName,
+        CONFIG.OmegaMode,
+        boostPct,
+        CONFIG.OmegaPityCount,
+        cashText,
+        CONFIG.OmegaLastPull,
+        CONFIG.OmegaRarePulls,
+        CONFIG.OmegaTotalPulls
+    )
+end
+refreshOmegaText()
+
+local pullBtn = Instance.new("TextButton")
+pullBtn.Size = UDim2.new(0.94, 0, 0, 36)
+pullBtn.Position = UDim2.new(0.03, 0, 0, 108)
+pullBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
+pullBtn.Text = "✨ سحب بكج أوميغا"
+pullBtn.TextColor3 = Color3.fromRGB(255, 215, 0); pullBtn.Font = Enum.Font.GothamBold; pullBtn.TextSize = 12; pullBtn.Parent = OmegaPanel
+Instance.new("UICorner", pullBtn).CornerRadius = UDim.new(0, 10)
+
+local modeBtn = Instance.new("TextButton")
+modeBtn.Size = UDim2.new(0.94, 0, 0, 34)
+modeBtn.Position = UDim2.new(0.03, 0, 0, 150)
+modeBtn.BackgroundColor3 = Color3.fromRGB(45, 24, 72)
+modeBtn.Text = "🔀 خيار ثاني: تبديل وضع كوليفان / تاريخي"
+modeBtn.TextColor3 = Color3.fromRGB(216, 180, 254); modeBtn.Font = Enum.Font.GothamBold; modeBtn.TextSize = 11; modeBtn.Parent = OmegaPanel
+Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 9)
+
+local skipBtn = Instance.new("TextButton")
+skipBtn.Size = UDim2.new(0.46, 0, 0, 34)
+skipBtn.Position = UDim2.new(0.03, 0, 0, 190)
+skipBtn.BackgroundColor3 = Color3.fromRGB(62, 20, 102)
+skipBtn.Text = "⏭️ شيكب فوري"
+skipBtn.TextColor3 = Color3.fromRGB(255, 215, 0); skipBtn.Font = Enum.Font.GothamBold; skipBtn.TextSize = 11; skipBtn.Parent = OmegaPanel
+Instance.new("UICorner", skipBtn).CornerRadius = UDim.new(0, 9)
+
+local luckBtn = Instance.new("TextButton")
+luckBtn.Size = UDim2.new(0.46, 0, 0, 34)
+luckBtn.Position = UDim2.new(0.51, 0, 0, 190)
+luckBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 64)
+luckBtn.Text = "📜 +5% حظ"
+luckBtn.TextColor3 = Color3.fromRGB(216, 180, 254); luckBtn.Font = Enum.Font.GothamBold; luckBtn.TextSize = 11; luckBtn.Parent = OmegaPanel
+Instance.new("UICorner", luckBtn).CornerRadius = UDim.new(0, 9)
+
+local omega200kBtn = Instance.new("TextButton")
+omega200kBtn.Size = UDim2.new(0.94, 0, 0, 40)
+omega200kBtn.Position = UDim2.new(0.03, 0, 0, 232)
+omega200kBtn.BackgroundColor3 = Color3.fromRGB(110, 28, 160)
+omega200kBtn.Text = "⚡ بكج 200K أوميغا (بدون أنيميشن)"
+omega200kBtn.TextColor3 = Color3.fromRGB(255, 215, 0); omega200kBtn.Font = Enum.Font.GothamBold; omega200kBtn.TextSize = 11.5; omega200kBtn.Parent = OmegaPanel
+Instance.new("UICorner", omega200kBtn).CornerRadius = UDim.new(0, 10)
+local bStroke = Instance.new("UIStroke", omega200kBtn); bStroke.Color = Color3.fromRGB(255, 215, 0); bStroke.Thickness = 1.2
+
+local cashAddBtn = Instance.new("TextButton")
+cashAddBtn.Size = UDim2.new(0.94, 0, 0, 32)
+cashAddBtn.Position = UDim2.new(0.03, 0, 0, 280)
+cashAddBtn.BackgroundColor3 = Color3.fromRGB(36, 22, 58)
+cashAddBtn.Text = "💵 إضافة +200K رصيد تجريبي (محلي)"
+cashAddBtn.TextColor3 = Color3.fromRGB(216, 180, 254); cashAddBtn.Font = Enum.Font.GothamBold; cashAddBtn.TextSize = 11; cashAddBtn.Parent = OmegaPanel
+Instance.new("UICorner", cashAddBtn).CornerRadius = UDim.new(0, 9)
+
+pullBtn.MouseButton1Click:Connect(function()
+    local picked = rollOmegaCrate(false)
+    refreshOmegaText()
+    Status.Text = "الحالة: سحب " .. picked.name
+end)
+
+modeBtn.MouseButton1Click:Connect(function()
+    CONFIG.OmegaMode = (CONFIG.OmegaMode == "Historical") and "CullinanFocus" or "Historical"
+    saveConfig()
+    refreshOmegaText()
+    Status.Text = "الحالة: وضع البكج = " .. CONFIG.OmegaMode
+end)
+
+skipBtn.MouseButton1Click:Connect(function()
+    local picked = rollOmegaCrate(true)
+    refreshOmegaText()
+    Status.Text = "الحالة: شيكب -> " .. picked.name
+end)
+
+luckBtn.MouseButton1Click:Connect(function()
+    CONFIG.OmegaHistoricalBoost = math.clamp(CONFIG.OmegaHistoricalBoost + 0.05, 0, 0.45)
+    saveConfig()
+    refreshOmegaText()
+    Status.Text = "الحالة: تم رفع الحظ التاريخي ✅"
+end)
+
+omega200kBtn.MouseButton1Click:Connect(function()
+    local picked = openOmega200kInstant()
+    refreshOmegaText()
+    if picked then Status.Text = "الحالة: خصم 200K وطلع " .. picked.name end
+end)
+
+cashAddBtn.MouseButton1Click:Connect(function()
+    CONFIG.LocalCash = readLocalCash() + 200000
+    saveConfig()
+    refreshOmegaText()
+    Status.Text = "الحالة: أُضيف +200K تجريبي ✅"
+end)
+
+makeActionBtn("🧹 فك الضغط فوراً (Anti-Freeze)", 0.04, 0.92, 684, function()
+    forceReleaseWash()
+    Status.Text = "الحالة: تم فك الضغط ✅"
+end)
+
+-- نافذة دردشة AI العائمة
 local ChatGui = Instance.new("ScreenGui")
 ChatGui.Name = "A_1g_AIChatGui"
 ChatGui.ResetOnSpawn = false
@@ -102,84 +788,38 @@ local ChatFrame = Instance.new("Frame")
 ChatFrame.Size = UDim2.new(0, 300, 0, 230)
 ChatFrame.Position = UDim2.new(0.42, 0, 0.14, 0)
 ChatFrame.BackgroundColor3 = Color3.fromRGB(14, 11, 24)
-ChatFrame.Active = true
-ChatFrame.Draggable = true
-ChatFrame.Visible = false
-ChatFrame.Parent = ChatGui
+ChatFrame.Active = true; ChatFrame.Draggable = true; ChatFrame.Visible = false; ChatFrame.Parent = ChatGui
 Instance.new("UICorner", ChatFrame).CornerRadius = UDim.new(0, 14)
 local chatStroke = Instance.new("UIStroke", ChatFrame); chatStroke.Color = Color3.fromRGB(255, 215, 0); chatStroke.Thickness = 1.3
 
 local chatTitle = Instance.new("TextLabel")
-chatTitle.Size = UDim2.new(1, -40, 0, 34)
-chatTitle.Position = UDim2.new(0, 10, 0, 0)
-chatTitle.BackgroundTransparency = 1
-chatTitle.TextXAlignment = Enum.TextXAlignment.Left
-chatTitle.Text = "🤖 دردشة A_1g AI"
-chatTitle.TextColor3 = Color3.fromRGB(255, 215, 0)
-chatTitle.Font = Enum.Font.GothamBold
-chatTitle.TextSize = 12
-chatTitle.Parent = ChatFrame
+chatTitle.Size = UDim2.new(1, -40, 0, 34); chatTitle.Position = UDim2.new(0, 10, 0, 0); chatTitle.BackgroundTransparency = 1
+chatTitle.TextXAlignment = Enum.TextXAlignment.Left; chatTitle.Text = "🤖 دردشة A_1g AI"; chatTitle.TextColor3 = Color3.fromRGB(255, 215, 0); chatTitle.Font = Enum.Font.GothamBold; chatTitle.TextSize = 12; chatTitle.Parent = ChatFrame
 
 local closeChatBtn = Instance.new("TextButton")
-closeChatBtn.Size = UDim2.new(0, 28, 0, 26)
-closeChatBtn.Position = UDim2.new(1, -34, 0, 4)
-closeChatBtn.BackgroundColor3 = Color3.fromRGB(60, 20, 80)
-closeChatBtn.Text = "✕"
-closeChatBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-closeChatBtn.Font = Enum.Font.GothamBold
-closeChatBtn.TextSize = 12
-closeChatBtn.Parent = ChatFrame
+closeChatBtn.Size = UDim2.new(0, 28, 0, 26); closeChatBtn.Position = UDim2.new(1, -34, 0, 4); closeChatBtn.BackgroundColor3 = Color3.fromRGB(60, 20, 80)
+closeChatBtn.Text = "✕"; closeChatBtn.TextColor3 = Color3.fromRGB(255, 255, 255); closeChatBtn.Font = Enum.Font.GothamBold; closeChatBtn.TextSize = 12; closeChatBtn.Parent = ChatFrame
 Instance.new("UICorner", closeChatBtn).CornerRadius = UDim.new(0, 7)
 
 local chatLog = Instance.new("TextLabel")
-chatLog.Size = UDim2.new(0.94, 0, 0, 104)
-chatLog.Position = UDim2.new(0.03, 0, 0, 38)
-chatLog.BackgroundColor3 = Color3.fromRGB(22, 17, 36)
-chatLog.TextWrapped = true
-chatLog.TextXAlignment = Enum.TextXAlignment.Right
-chatLog.TextYAlignment = Enum.TextYAlignment.Top
-chatLog.TextColor3 = Color3.fromRGB(240, 230, 255)
-chatLog.Font = Enum.Font.GothamMedium
-chatLog.TextSize = 11
-chatLog.Text = "AI: " .. CONFIG.AILastReply
-chatLog.Parent = ChatFrame
+chatLog.Size = UDim2.new(0.94, 0, 0, 104); chatLog.Position = UDim2.new(0.03, 0, 0, 38); chatLog.BackgroundColor3 = Color3.fromRGB(22, 17, 36)
+chatLog.TextWrapped = true; chatLog.TextXAlignment = Enum.TextXAlignment.Right; chatLog.TextYAlignment = Enum.TextYAlignment.Top
+chatLog.TextColor3 = Color3.fromRGB(240, 230, 255); chatLog.Font = Enum.Font.GothamMedium; chatLog.TextSize = 11; chatLog.Text = "AI: " .. CONFIG.AILastReply; chatLog.Parent = ChatFrame
 Instance.new("UICorner", chatLog).CornerRadius = UDim.new(0, 10)
 
 local keyInput = Instance.new("TextBox")
-keyInput.Size = UDim2.new(0.94, 0, 0, 30)
-keyInput.Position = UDim2.new(0.03, 0, 0, 148)
-keyInput.BackgroundColor3 = Color3.fromRGB(10, 9, 16)
-keyInput.PlaceholderText = "API Key (اختياري)"
-keyInput.Text = CONFIG.AIApiKey
-keyInput.TextColor3 = Color3.fromRGB(216, 180, 254)
-keyInput.Font = Enum.Font.GothamMedium
-keyInput.TextSize = 10.5
-keyInput.ClearTextOnFocus = false
-keyInput.Parent = ChatFrame
+keyInput.Size = UDim2.new(0.94, 0, 0, 30); keyInput.Position = UDim2.new(0.03, 0, 0, 148); keyInput.BackgroundColor3 = Color3.fromRGB(10, 9, 16)
+keyInput.PlaceholderText = "API Key (اختياري)"; keyInput.Text = CONFIG.AIApiKey; keyInput.TextColor3 = Color3.fromRGB(216, 180, 254); keyInput.Font = Enum.Font.GothamMedium; keyInput.TextSize = 10.5; keyInput.ClearTextOnFocus = false; keyInput.Parent = ChatFrame
 Instance.new("UICorner", keyInput).CornerRadius = UDim.new(0, 8)
 
 local promptInput = Instance.new("TextBox")
-promptInput.Size = UDim2.new(0.68, 0, 0, 34)
-promptInput.Position = UDim2.new(0.03, 0, 0, 186)
-promptInput.BackgroundColor3 = Color3.fromRGB(10, 9, 16)
-promptInput.PlaceholderText = "اكتب سؤالك هنا..."
-promptInput.Text = ""
-promptInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-promptInput.Font = Enum.Font.GothamMedium
-promptInput.TextSize = 11
-promptInput.ClearTextOnFocus = false
-promptInput.Parent = ChatFrame
+promptInput.Size = UDim2.new(0.68, 0, 0, 34); promptInput.Position = UDim2.new(0.03, 0, 0, 186); promptInput.BackgroundColor3 = Color3.fromRGB(10, 9, 16)
+promptInput.PlaceholderText = "اكتب سؤالك هنا..."; promptInput.Text = ""; promptInput.TextColor3 = Color3.fromRGB(255, 255, 255); promptInput.Font = Enum.Font.GothamMedium; promptInput.TextSize = 11; promptInput.ClearTextOnFocus = false; promptInput.Parent = ChatFrame
 Instance.new("UICorner", promptInput).CornerRadius = UDim.new(0, 8)
 
 local sendBtn = Instance.new("TextButton")
-sendBtn.Size = UDim2.new(0.24, 0, 0, 34)
-sendBtn.Position = UDim2.new(0.73, 0, 0, 186)
-sendBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
-sendBtn.Text = "إرسال"
-sendBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
-sendBtn.Font = Enum.Font.GothamBold
-sendBtn.TextSize = 11.5
-sendBtn.Parent = ChatFrame
+sendBtn.Size = UDim2.new(0.24, 0, 0, 34); sendBtn.Position = UDim2.new(0.73, 0, 0, 186); sendBtn.BackgroundColor3 = Color3.fromRGB(88, 28, 135)
+sendBtn.Text = "إرسال"; sendBtn.TextColor3 = Color3.fromRGB(255, 215, 0); sendBtn.Font = Enum.Font.GothamBold; sendBtn.TextSize = 11.5; sendBtn.Parent = ChatFrame
 Instance.new("UICorner", sendBtn).CornerRadius = UDim.new(0, 8)
 
 closeChatBtn.MouseButton1Click:Connect(function() ChatFrame.Visible = false end)
@@ -192,17 +832,73 @@ sendBtn.MouseButton1Click:Connect(function()
     end)
 end)
 
--- زر فتح الدردشة داخل الواجهة الرئيسية
-if Frame then
-    local openChatBtn = Instance.new("TextButton")
-    openChatBtn.Size = UDim2.new(0.92, 0, 0, 34)
-    openChatBtn.Position = UDim2.new(0.04, 0, 1, -40)
-    openChatBtn.BackgroundColor3 = Color3.fromRGB(62, 20, 102)
-    openChatBtn.Text = "🤖 فتح دردشة AI"
-    openChatBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
-    openChatBtn.Font = Enum.Font.GothamBold
-    openChatBtn.TextSize = 11.5
-    openChatBtn.Parent = Frame
-    Instance.new("UICorner", openChatBtn).CornerRadius = UDim.new(0, 10)
-    openChatBtn.MouseButton1Click:Connect(function() ChatFrame.Visible = not ChatFrame.Visible end)
-end
+makeActionBtn("🤖 فتح دردشة AI", 0.04, 0.92, 734, function()
+    ChatFrame.Visible = not ChatFrame.Visible
+end)
+
+-- فك الضغط تلقائياً عند الموت
+LocalPlayer.CharacterAdded:Connect(function(char)
+    forceReleaseWash()
+    local hum = char:WaitForChild("Humanoid", 6)
+    if hum then hum.Died:Connect(forceReleaseWash) end
+end)
+
+-- تثبيت النزول تحت الأرض
+RunService.Heartbeat:Connect(function()
+    if not undergroundEnabled then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    if not anchorCFrame then anchorCFrame = hrp.CFrame end
+    setCharacterNoclip(true)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.CFrame = anchorCFrame - Vector3.new(0, CONFIG.UndergroundDepth, 0)
+end)
+
+-- حلقة التحويل التلقائي للبنك
+task.spawn(function()
+    while true do
+        task.wait(CONFIG.BankInterval)
+        if autoBankEnabled and not isBanking then
+            isBanking = true
+            local vp = Camera.ViewportSize
+            sendInput(vp.X * CONFIG.BankButtonPos.X, vp.Y * CONFIG.BankButtonPos.Y, true)
+            task.wait(0.12)
+            sendInput(vp.X * CONFIG.BankButtonPos.X, vp.Y * CONFIG.BankButtonPos.Y, false)
+            isBanking = false
+        end
+    end
+end)
+
+-- حلقة الرصد والتنظيف الخفيفة
+task.spawn(function()
+    while task.wait(0.45) do
+        local hrp = getHRP()
+        if not hrp then continue end
+        local activeIds, nearestDist = {}, math.huge
+        for _, obj in ipairs(Workspace:GetChildren()) do
+            if looksLikeCar(obj) then
+                local part = getAnchorPart(obj)
+                if part then
+                    local d = (part.Position - hrp.Position).Magnitude
+                    if d <= CONFIG.DetectRadius then
+                        if d < nearestDist then nearestDist = d end
+                        if espEnabled then
+                            local gui = ensureBillboard(obj, part)
+                            activeIds[gui.Name] = true
+                            local lbl = gui:FindFirstChild("Label")
+                            if lbl then lbl.Text = string.format("🚗 %s | %dm", obj.Name, math.floor(d)) end
+                        end
+                    end
+                end
+            end
+        end
+        if espEnabled then
+            for _, tag in ipairs(TagFolder:GetChildren()) do
+                if not activeIds[tag.Name] then tag:Destroy() end
+            end
+        end
+        if autoWashEnabled and nearestDist <= CONFIG.WashTriggerRadius and not isWashing then
+            triggerWashAction()
+        end
+    end
+end)
