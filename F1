@@ -1,5 +1,5 @@
 -- ==========================================================
--- A_1g | ALL-IN-ONE HUB (Fixed Repeat Wash + Single Wash Option)
+-- A_1g | ALL-IN-ONE HUB (Original Wash Press Style)
 -- Executor: Delta (Mobile)
 -- ==========================================================
 
@@ -338,6 +338,7 @@ local function clickGuiButton(btn)
     return fired
 end
 
+-- أسلوب الضغط الأول كما كان في البداية
 local function holdWashButton(duration)
     local vp = Camera.ViewportSize
     local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
