@@ -20,7 +20,7 @@ end
 
 local GuiParent = getGuiParent()
 
-local DEFAULT_CONFIG = {
+local CONFIG = {
 	HoldDuration = 6.5,
 	MinHoldDuration = 1.0,
 	MaxHoldDuration = 20.0,
@@ -38,22 +38,14 @@ local DEFAULT_CONFIG = {
 	ShowAimDot = true,
 	AimDotSnapToTarget = true,
 
-	LootESP = true,
-	HealESP = true,
-	LootDetectRadius = 220,
-	MaxESPTags = 45,
-	ESPUpdateInterval = 0.55,
-	ESPRescanInterval = 5.0,
+	LootESP = false,
+	HealESP = false,
+	LootDetectRadius = 180,
+	MaxESPTags = 25,
 	SquadAttributes = { "Team", "Squad", "Faction", "Crew", "Group", "Gang", "Syndicate" },
 	LootKeywords = { "loot", "crate", "case", "chest", "bag", "drop", "ammo", "gun", "weapon", "cash", "money", "coin", "diamond", "gem", "لوت", "صندوق" },
 	HealKeywords = { "med", "medi", "heal", "health", "bandage", "firstaid", "kit", "hp", "potion", "syringe", "هيل", "علاج", "اسعاف" },
 }
-
-local CONFIG = table.clone(DEFAULT_CONFIG)
-CONFIG.WashButtonPos = Vector2.new(DEFAULT_CONFIG.WashButtonPos.X, DEFAULT_CONFIG.WashButtonPos.Y)
-CONFIG.SquadAttributes = table.clone(DEFAULT_CONFIG.SquadAttributes)
-CONFIG.LootKeywords = table.clone(DEFAULT_CONFIG.LootKeywords)
-CONFIG.HealKeywords = table.clone(DEFAULT_CONFIG.HealKeywords)
 
 local CONFIG_FILE = "A_1g_AllInOne_Config.json"
 local MemoryConfigCache = nil
@@ -66,8 +58,8 @@ local function tableToCFrame(t)
 	return (type(t) == "table" and #t == 12) and CFrame.new(unpack(t)) or nil
 end
 
-local function serializeConfig()
-	return {
+local function saveConfig()
+	local payload = {
 		HoldDuration = CONFIG.HoldDuration,
 		WashButtonPos = { CONFIG.WashButtonPos.X, CONFIG.WashButtonPos.Y },
 		SavedPlaceCFrame = cframeToTable(CONFIG.SavedPlaceCFrame),
@@ -86,26 +78,31 @@ local function serializeConfig()
 		LootDetectRadius = CONFIG.LootDetectRadius,
 		MaxESPTags = CONFIG.MaxESPTags,
 	}
+	MemoryConfigCache = payload
+	if typeof(writefile) == "function" then
+		pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(payload)) end)
+	end
 end
 
-local function applyConfigData(data)
-	if type(data) ~= "table" then return false end
-	if type(data.HoldDuration) == "number" then
-		CONFIG.HoldDuration = math.clamp(data.HoldDuration, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration)
+local function loadConfig()
+	local data = MemoryConfigCache
+	if not data and typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local ok, raw = pcall(function() return isfile(CONFIG_FILE) and readfile(CONFIG_FILE) or nil end)
+		if ok and raw and raw ~= "" then
+			local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+			if decOk and type(decoded) == "table" then data = decoded end
+		end
 	end
+	if type(data) ~= "table" then return end
+	if type(data.HoldDuration) == "number" then CONFIG.HoldDuration = math.clamp(data.HoldDuration, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration) end
 	if type(data.WashButtonPos) == "table" and #data.WashButtonPos == 2 then
-		CONFIG.WashButtonPos = Vector2.new(
-			math.clamp(data.WashButtonPos[1], 0.05, 0.95),
-			math.clamp(data.WashButtonPos[2], 0.15, 0.95)
-		)
+		CONFIG.WashButtonPos = Vector2.new(math.clamp(data.WashButtonPos[1], 0.05, 0.95), math.clamp(data.WashButtonPos[2], 0.15, 0.95))
 	end
 	local cf = tableToCFrame(data.SavedPlaceCFrame)
 	if cf then CONFIG.SavedPlaceCFrame = cf end
 	if type(data.AimbotEnabled) == "boolean" then CONFIG.AimbotEnabled = data.AimbotEnabled end
 	if type(data.AimLockEnabled) == "boolean" then CONFIG.AimLockEnabled = data.AimLockEnabled end
-	if data.AimTargetPart == "Head" or data.AimTargetPart == "HumanoidRootPart" then
-		CONFIG.AimTargetPart = data.AimTargetPart
-	end
+	if data.AimTargetPart == "Head" or data.AimTargetPart == "HumanoidRootPart" then CONFIG.AimTargetPart = data.AimTargetPart end
 	if type(data.AimFOV) == "number" then CONFIG.AimFOV = math.clamp(data.AimFOV, 30, 380) end
 	if type(data.AimSmoothness) == "number" then CONFIG.AimSmoothness = math.clamp(data.AimSmoothness, 0.04, 1.0) end
 	if type(data.TeamCheck) == "boolean" then CONFIG.TeamCheck = data.TeamCheck end
@@ -116,37 +113,7 @@ local function applyConfigData(data)
 	if type(data.LootESP) == "boolean" then CONFIG.LootESP = data.LootESP end
 	if type(data.HealESP) == "boolean" then CONFIG.HealESP = data.HealESP end
 	if type(data.LootDetectRadius) == "number" then CONFIG.LootDetectRadius = math.clamp(data.LootDetectRadius, 50, 1200) end
-	if type(data.MaxESPTags) == "number" then CONFIG.MaxESPTags = math.clamp(math.floor(data.MaxESPTags), 10, 120) end
-	return true
-end
-
-local function saveConfig()
-	local payload = serializeConfig()
-	MemoryConfigCache = payload
-	if typeof(writefile) == "function" then
-		local ok = pcall(function()
-			writefile(CONFIG_FILE, HttpService:JSONEncode(payload))
-		end)
-		return ok
-	end
-	return true
-end
-
-local function loadConfig()
-	if typeof(isfile) == "function" and typeof(readfile) == "function" then
-		local ok, raw = pcall(function()
-			return isfile(CONFIG_FILE) and readfile(CONFIG_FILE) or nil
-		end)
-		if ok and raw and raw ~= "" then
-			local decOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-			if decOk and applyConfigData(decoded) then
-				MemoryConfigCache = decoded
-				return true
-			end
-		end
-	end
-	if MemoryConfigCache then return applyConfigData(MemoryConfigCache) end
-	return false
+	if type(data.MaxESPTags) == "number" then CONFIG.MaxESPTags = math.clamp(math.floor(data.MaxESPTags), 10, 60) end
 end
 
 loadConfig()
@@ -165,48 +132,14 @@ local function getHRP()
 	return c and c:FindFirstChild("HumanoidRootPart")
 end
 
-local function setCharacterNoclip(enabled)
-	local char = LocalPlayer.Character
-	if not char then return end
-	for _, part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then part.CanCollide = not enabled end
-	end
-end
-
-local function isGuiVisible(obj)
-	local cur = obj
-	while cur and cur ~= game do
-		if cur:IsA("ScreenGui") and not cur.Enabled then return false end
-		if cur:IsA("GuiObject") and not cur.Visible then return false end
-		cur = cur.Parent
-	end
-	return true
-end
-
 local isHoldingWash = false
-local hubFrameRef = nil
-
-local function isSafeWashPoint(x, y)
-	local vp = Camera.ViewportSize
-	if y < vp.Y * 0.12 then return false end
-	if hubFrameRef and hubFrameRef.Visible then
-		local p, s = hubFrameRef.AbsolutePosition, hubFrameRef.AbsoluteSize
-		if x >= p.X - 4 and x <= p.X + s.X + 4 and y >= p.Y - 4 and y <= p.Y + s.Y + 4 then
-			return false
-		end
-	end
-	return true
-end
-
 local function sendWashInput(x, y, isDown)
 	pcall(function()
 		if VirtualInputManager.SendTouchEvent then
 			VirtualInputManager:SendTouchEvent(101, isDown and Enum.UserInputState.Begin or Enum.UserInputState.End, x, y)
 		end
 	end)
-	pcall(function()
-		VirtualInputManager:SendMouseButtonEvent(x, y, 0, isDown, game, 0)
-	end)
+	pcall(function() VirtualInputManager:SendMouseButtonEvent(x, y, 0, isDown, game, 0) end)
 end
 
 local function forceReleaseWash()
@@ -218,109 +151,54 @@ end
 local function holdWashClassic(duration, statusCb)
 	if isHoldingWash then return end
 	isHoldingWash = true
-
 	local vp = Camera.ViewportSize
 	local x, y = vp.X * CONFIG.WashButtonPos.X, vp.Y * CONFIG.WashButtonPos.Y
-	if not isSafeWashPoint(x, y) then
-		isHoldingWash = false
-		if statusCb then statusCb("الحالة: حرّك لوحة التحكم بعيداً عن زر الغسيل") end
-		return
-	end
-
-	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-	local touchedGui = false
-	if pg then
-		for _, obj in ipairs(pg:GetDescendants()) do
-			if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and isGuiVisible(obj) then
-				local p, s = obj.AbsolutePosition, obj.AbsoluteSize
-				if x >= p.X - 24 and x <= p.X + s.X + 24 and y >= p.Y - 24 and y <= p.Y + s.Y + 24 then
-					if typeof(firesignal) == "function" and obj.MouseButton1Down then
-						pcall(function()
-							firesignal(obj.MouseButton1Down)
-							touchedGui = true
-						end)
-					end
-				end
-			end
-		end
-	end
-
 	sendWashInput(x, y, true)
 	local t0 = os.clock()
-	while os.clock() - t0 < duration do
-		if not isHoldingWash then break end
+	while os.clock() - t0 < duration and isHoldingWash do
 		local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
 		if tool then pcall(function() tool:Activate() end) end
-		if statusCb then
-			statusCb(string.format("الحالة: ضغط غسيل (%.1fs / %.1fs)", os.clock() - t0, duration))
-		end
-		task.wait(0.22)
+		if statusCb then statusCb(string.format("ضغط: %.1fs", os.clock() - t0)) end
+		task.wait(0.25)
 	end
 	sendWashInput(x, y, false)
-
-	if touchedGui and pg then
-		for _, obj in ipairs(pg:GetDescendants()) do
-			if obj:IsA("GuiButton") and not obj:IsDescendantOf(GuiParent) and typeof(firesignal) == "function" and obj.MouseButton1Up then
-				pcall(function() firesignal(obj.MouseButton1Up) end)
-			end
-		end
-	end
-
 	isHoldingWash = false
-	if statusCb then statusCb("الحالة: انتهى الضغط ✅") end
+	if statusCb then statusCb("انتهى الضغط") end
 end
 
 local function saveCurrentPlace(statusCb)
 	local hrp = getHRP()
-	if not hrp then
-		if statusCb then statusCb("الحالة: الشخصية غير جاهزة") end
-		return
-	end
+	if not hrp then return end
 	CONFIG.SavedPlaceCFrame = hrp.CFrame
-	local ok = saveConfig()
-	if statusCb then statusCb(ok and "الحالة: تم حفظ المكان ✅" or "الحالة: حُفظ في الذاكرة") end
+	saveConfig()
+	if statusCb then statusCb("تم حفظ المكان") end
 end
 
 local function teleportToSavedPlace(statusCb)
 	local hrp = getHRP()
-	if not hrp then return end
-	if not CONFIG.SavedPlaceCFrame then
-		if statusCb then statusCb("الحالة: احفظ المكان أولاً") end
-		return
-	end
-	setCharacterNoclip(true)
+	if not hrp or not CONFIG.SavedPlaceCFrame then return end
 	pcall(function()
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.CFrame = CONFIG.SavedPlaceCFrame + Vector3.new(0, 2, 0)
 	end)
-	task.delay(0.6, function() setCharacterNoclip(false) end)
-	if statusCb then statusCb("الحالة: تم الانتقال للمكان ✅") end
+	if statusCb then statusCb("تم الانتقال") end
 end
 
 local function matchesKeywords(str, list)
 	local s = tostring(str or ""):lower()
 	for _, kw in ipairs(list) do
-		if s:find(tostring(kw):lower(), 1, true) then
-			return true
-		end
+		if s:find(kw, 1, true) then return true end
 	end
 	return false
 end
 
 local function isSameSquadOrTeam(plr)
 	if not CONFIG.TeamCheck then return false end
-	if LocalPlayer.Team and plr.Team and LocalPlayer.Team == plr.Team then
-		return true
-	end
-	if LocalPlayer.TeamColor and plr.TeamColor and LocalPlayer.TeamColor == plr.TeamColor then
-		return true
-	end
+	if LocalPlayer.Team and plr.Team and LocalPlayer.Team == plr.Team then return true end
+	if LocalPlayer.TeamColor and plr.TeamColor and LocalPlayer.TeamColor == plr.TeamColor then return true end
 	for _, attr in ipairs(CONFIG.SquadAttributes) do
-		local myVal = LocalPlayer:GetAttribute(attr)
-		local theirVal = plr:GetAttribute(attr)
-		if myVal ~= nil and theirVal ~= nil and myVal == theirVal then
-			return true
-		end
+		local a, b = LocalPlayer:GetAttribute(attr), plr:GetAttribute(attr)
+		if a ~= nil and b ~= nil and a == b then return true end
 	end
 	return false
 end
@@ -329,580 +207,243 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
-local wallCache = {}
 local function hasClearLineOfSight(targetPart, targetCharacter)
 	if not CONFIG.WallCheck then return true end
-	local now = os.clock()
-	local cached = wallCache[targetCharacter]
-	if cached and (now - cached.t) < 0.045 then
-		return cached.visible
-	end
-
 	local origin = Camera.CFrame.Position
 	local delta = targetPart.Position - origin
 	local dist = delta.Magnitude
 	if dist <= 0.5 then return true end
-
-	local ignoreList = {}
-	if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
-	if targetCharacter then table.insert(ignoreList, targetCharacter) end
-	rayParams.FilterDescendantsInstances = ignoreList
-
+	local ignore = {}
+	if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+	if targetCharacter then table.insert(ignore, targetCharacter) end
+	rayParams.FilterDescendantsInstances = ignore
 	local hit = Workspace:Raycast(origin, delta.Unit * dist, rayParams)
-	local visible = (not hit) or (targetCharacter ~= nil and hit.Instance:IsDescendantOf(targetCharacter))
-	wallCache[targetCharacter] = { visible = visible, t = now }
-	return visible
-end
-
-local function getItemAnchor(obj)
-	if not obj or not obj.Parent then return nil end
-	if obj:IsA("BasePart") then return obj end
-	if obj:IsA("Model") then
-		return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-	end
-	return nil
-end
-
-local function classifyLootOrHeal(obj)
-	if not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return nil end
-	if LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character) then return nil end
-	if Players:GetPlayerFromCharacter(obj:IsA("Model") and obj or obj.Parent) then return nil end
-
-	if matchesKeywords(obj.Name, CONFIG.HealKeywords) then return "heal" end
-	if matchesKeywords(obj.Name, CONFIG.LootKeywords) or obj:IsA("Tool") then return "loot" end
-	return nil
+	return (not hit) or (targetCharacter ~= nil and hit.Instance:IsDescendantOf(targetCharacter))
 end
 
 local trackedItems = {}
-
-local function tryTrackItem(obj)
-	if trackedItems[obj] then return end
-	local kind = classifyLootOrHeal(obj)
+local function tryTrackTopItem(obj)
+	if trackedItems[obj] or not (obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool")) then return end
+	if LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character) then return end
+	local kind
+	if matchesKeywords(obj.Name, CONFIG.HealKeywords) then kind = "heal"
+	elseif matchesKeywords(obj.Name, CONFIG.LootKeywords) or obj:IsA("Tool") then kind = "loot" end
 	if not kind then return end
-	trackedItems[obj] = {
-		kind = kind,
-		anchor = getItemAnchor(obj),
-		name = obj.Name,
-	}
-end
-
-local function rescanTrackedItems()
-	table.clear(trackedItems)
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		tryTrackItem(obj)
+	local anchor = obj:IsA("BasePart") and obj or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")) or nil)
+	if anchor then
+		trackedItems[obj] = { kind = kind, anchor = anchor, name = obj.Name }
 	end
 end
 
-Workspace.DescendantAdded:Connect(function(obj)
-	if obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Tool") then
-		tryTrackItem(obj)
-	end
-end)
-
-Workspace.DescendantRemoving:Connect(function(obj)
-	trackedItems[obj] = nil
-end)
-
-task.spawn(rescanTrackedItems)
+for _, child in ipairs(Workspace:GetChildren()) do tryTrackTopItem(child) end
+Workspace.ChildAdded:Connect(tryTrackTopItem)
+Workspace.ChildRemoved:Connect(function(obj) trackedItems[obj] = nil end)
 
 local hubGui = Instance.new("ScreenGui")
 hubGui.Name = "A_1g_ClassicHoldHub"
 hubGui.ResetOnSpawn = false
 hubGui.DisplayOrder = 50
-hubGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 hubGui.Parent = GuiParent
 
-local vp = Camera.ViewportSize
-local hubW = math.clamp(vp.X * 0.42, 275, 350)
-local hubH = math.clamp(vp.Y * 0.82, 290, 395)
-
 local hubFrame = Instance.new("Frame")
-hubFrame.Size = UDim2.fromOffset(hubW, hubH)
-hubFrame.Position = UDim2.new(0.03, 0, 0.12, 0)
+hubFrame.Size = UDim2.fromOffset(290, 340)
+hubFrame.Position = UDim2.new(0.03, 0, 0.14, 0)
 hubFrame.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
-hubFrame.BorderSizePixel = 0
 hubFrame.Active = true
 hubFrame.Draggable = true
-hubFrame.ClipsDescendants = true
-hubFrame.ZIndex = 10
 hubFrame.Parent = hubGui
-hubFrameRef = hubFrame
 Instance.new("UICorner", hubFrame).CornerRadius = UDim.new(0, 14)
 
-local hubStroke = Instance.new("UIStroke")
-hubStroke.Color = Color3.fromRGB(168, 85, 247)
-hubStroke.Thickness = 1.7
-hubStroke.Parent = hubFrame
-
-local hubTitle = Instance.new("TextLabel")
-hubTitle.Size = UDim2.new(1, -48, 0, 30)
-hubTitle.Position = UDim2.fromOffset(10, 2)
-hubTitle.BackgroundTransparency = 1
-hubTitle.TextXAlignment = Enum.TextXAlignment.Left
-hubTitle.Text = "⚡ A_1g | HOLD, AIM & ESP"
-hubTitle.TextColor3 = Color3.fromRGB(250, 204, 21)
-hubTitle.Font = Enum.Font.GothamBold
-hubTitle.TextSize = 12
-hubTitle.ZIndex = 12
-hubTitle.Parent = hubFrame
-
-local minimized = false
-local miniBtn = Instance.new("TextButton")
-miniBtn.Size = UDim2.fromOffset(30, 24)
-miniBtn.Position = UDim2.new(1, -38, 0, 5)
-miniBtn.BackgroundColor3 = Color3.fromRGB(45, 24, 72)
-miniBtn.Text = "-"
-miniBtn.TextColor3 = Color3.fromRGB(250, 204, 21)
-miniBtn.Font = Enum.Font.GothamBold
-miniBtn.TextSize = 15
-miniBtn.ZIndex = 12
-miniBtn.Parent = hubFrame
-Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 7)
-
-local hubStatus = Instance.new("TextLabel")
-hubStatus.Size = UDim2.new(1, -12, 0, 20)
-hubStatus.Position = UDim2.fromOffset(6, 32)
-hubStatus.BackgroundTransparency = 1
-hubStatus.Text = CONFIG.SavedPlaceCFrame and "الحالة: جاهز (مكان محفوظ)" or "الحالة: جاهز"
-hubStatus.TextColor3 = Color3.fromRGB(216, 180, 254)
-hubStatus.Font = Enum.Font.GothamMedium
-hubStatus.TextSize = 10.5
-hubStatus.ZIndex = 12
-hubStatus.Parent = hubFrame
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size = UDim2.new(1, -16, 0, 26)
+statusLbl.Position = UDim2.fromOffset(8, 6)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Text = "A_1g | جاهز"
+statusLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
+statusLbl.Font = Enum.Font.GothamBold
+statusLbl.TextSize = 12
+statusLbl.Parent = hubFrame
 
 local tabBar = Instance.new("Frame")
-tabBar.Size = UDim2.new(1, -12, 0, 28)
-tabBar.Position = UDim2.fromOffset(6, 54)
+tabBar.Size = UDim2.new(1, -16, 0, 28)
+tabBar.Position = UDim2.fromOffset(8, 34)
 tabBar.BackgroundTransparency = 1
-tabBar.ZIndex = 12
 tabBar.Parent = hubFrame
 
-local tabLayout = Instance.new("UIListLayout", tabBar)
-tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-tabLayout.Padding = UDim.new(0, 4)
-
-local bodyArea = Instance.new("Frame")
-bodyArea.Size = UDim2.new(1, -12, 1, -90)
-bodyArea.Position = UDim2.fromOffset(6, 86)
-bodyArea.BackgroundTransparency = 1
-bodyArea.ZIndex = 12
-bodyArea.Parent = hubFrame
-
-miniBtn.MouseButton1Click:Connect(function()
-	minimized = not minimized
-	hubStatus.Visible = not minimized
-	tabBar.Visible = not minimized
-	bodyArea.Visible = not minimized
-	miniBtn.Text = minimized and "+" or "-"
-	hubFrame.Size = UDim2.fromOffset(hubW, minimized and 36 or hubH)
-end)
-
-local pages, tabButtons = {}, {}
-
-local function createPage(name)
-	local sf = Instance.new("ScrollingFrame")
-	sf.Name = name
-	sf.Size = UDim2.fromScale(1, 1)
-	sf.Position = UDim2.fromOffset(0, 0)
-	sf.BackgroundTransparency = 1
-	sf.BorderSizePixel = 0
-	sf.ScrollingEnabled = true
-	sf.ScrollBarThickness = 3
-	sf.ScrollBarImageColor3 = Color3.fromRGB(168, 85, 247)
-	sf.CanvasSize = UDim2.fromScale(0, 0)
-	sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	sf.Visible = false
-	sf.ZIndex = 13
-	sf.Parent = bodyArea
-
-	local layout = Instance.new("UIListLayout", sf)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 6)
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	local pad = Instance.new("UIPadding", sf)
-	pad.PaddingBottom = UDim.new(0, 10)
-	pages[name] = sf
-	return sf
-end
-
-local function switchTab(name)
+local pages, tabs = {}, {}
+local function showPage(name)
 	for k, p in pairs(pages) do p.Visible = (k == name) end
-	for k, b in pairs(tabButtons) do
-		local active = (k == name)
-		b.BackgroundColor3 = active and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(28, 22, 42)
-		b.TextColor3 = active and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(228, 220, 245)
-	end
+	for k, b in pairs(tabs) do b.BackgroundColor3 = (k == name) and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(28, 22, 42) end
 end
 
-local function addTab(name, label, order)
+local tabNames = { { "main", "الرئيسية" }, { "aim", "Aimbot" }, { "esp", "ESP" }, { "cfg", "إعدادات" } }
+for i, t in ipairs(tabNames) do
 	local b = Instance.new("TextButton")
-	b.LayoutOrder = order
 	b.Size = UDim2.new(0.24, 0, 1, 0)
+	b.Position = UDim2.new((i - 1) * 0.25, 0, 0, 0)
 	b.BackgroundColor3 = Color3.fromRGB(28, 22, 42)
-	b.Text = label
+	b.Text = t[2]
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 10
-	b.ZIndex = 14
 	b.Parent = tabBar
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
-	b.MouseButton1Click:Connect(function() switchTab(name) end)
-	tabButtons[name] = b
+	b.MouseButton1Click:Connect(function() showPage(t[1]) end)
+	tabs[t[1]] = b
+
+	local p = Instance.new("ScrollingFrame")
+	p.Size = UDim2.new(1, -16, 1, -72)
+	p.Position = UDim2.fromOffset(8, 68)
+	p.BackgroundTransparency = 1
+	p.ScrollBarThickness = 3
+	p.CanvasSize = UDim2.fromOffset(0, 420)
+	p.Visible = false
+	p.Parent = hubFrame
+	local ul = Instance.new("UIListLayout", p)
+	ul.Padding = UDim.new(0, 6)
+	pages[t[1]] = p
 end
 
-addTab("main", "الرئيسية", 1)
-addTab("aim", "Aimbot", 2)
-addTab("esp", "ESP", 3)
-addTab("cfg", "إعدادات", 4)
-
-local pMain = createPage("main")
-local pAim = createPage("aim")
-local pESP = createPage("esp")
-local pCfg = createPage("cfg")
-
-local function addBtn(parent, text, bg, fn)
+local function mkBtn(parent, txt, fn)
 	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0.96, 0, 0, 32)
-	b.BackgroundColor3 = bg or Color3.fromRGB(40, 24, 64)
-	b.Text = text
+	b.Size = UDim2.new(1, 0, 0, 32)
+	b.BackgroundColor3 = Color3.fromRGB(38, 24, 62)
+	b.Text = txt
 	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 11
-	b.ZIndex = 15
 	b.Parent = parent
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 	b.MouseButton1Click:Connect(fn)
 	return b
 end
 
-local function addToggle(parent, text, initial, onToggle)
-	local state = initial
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0.96, 0, 0, 32)
-	b.BackgroundColor3 = state and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(24, 20, 36)
-	b.Text = text .. (state and ": شغال ✅" or ": متوقف")
-	b.TextColor3 = Color3.fromRGB(255, 255, 255)
-	b.Font = Enum.Font.GothamSemibold
-	b.TextSize = 11
-	b.ZIndex = 15
-	b.Parent = parent
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-
-	local function sync()
-		b.BackgroundColor3 = state and Color3.fromRGB(88, 28, 135) or Color3.fromRGB(24, 20, 36)
-		b.Text = text .. (state and ": شغال ✅" or ": متوقف")
-	end
-
-	b.MouseButton1Click:Connect(function()
-		state = not state
-		sync()
-		onToggle(state)
+local function mkToggle(parent, label, key)
+	local b
+	local function upd() b.Text = label .. (CONFIG[key] and ": شغال" or ": متوقف") end
+	b = mkBtn(parent, "", function()
+		CONFIG[key] = not CONFIG[key]
+		upd()
 		saveConfig()
 	end)
-	return b, function(v) state = v; sync() end
+	upd()
 end
 
-local function addStepper(parent, prefix, step, minV, maxV, getVal, setVal, fmt)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(0.96, 0, 0, 34)
-	row.BackgroundColor3 = Color3.fromRGB(20, 16, 30)
-	row.ZIndex = 15
-	row.Parent = parent
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+mkBtn(pages.main, "ضغط الغسيل", function() task.spawn(function() holdWashClassic(CONFIG.HoldDuration, function(m) statusLbl.Text = m end) end) end)
+mkBtn(pages.main, "حفظ المكان", function() saveCurrentPlace(function(m) statusLbl.Text = m end) end)
+mkBtn(pages.main, "انتقال للمكان", function() teleportToSavedPlace(function(m) statusLbl.Text = m end) end)
+mkBtn(pages.main, "فك الضغط", function() forceReleaseWash(); statusLbl.Text = "تم الفك" end)
 
-	local minus = Instance.new("TextButton")
-	minus.Size = UDim2.new(0.18, 0, 0.8, 0)
-	minus.Position = UDim2.new(0.02, 0, 0.1, 0)
-	minus.BackgroundColor3 = Color3.fromRGB(45, 24, 72)
-	minus.Text = "-"
-	minus.TextColor3 = Color3.fromRGB(250, 204, 21)
-	minus.Font = Enum.Font.GothamBold
-	minus.TextSize = 13
-	minus.ZIndex = 16
-	minus.Parent = row
-	Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
+mkToggle(pages.aim, "Aimbot", "AimbotEnabled")
+mkToggle(pages.aim, "Aim Lock", "AimLockEnabled")
+mkToggle(pages.aim, "منع الجدار", "WallCheck")
+mkToggle(pages.aim, "تجاهل اللواء", "TeamCheck")
+mkToggle(pages.aim, "دائرة FOV", "ShowFOVCircle")
+mkToggle(pages.aim, "نقطة الإيم", "ShowAimDot")
+mkToggle(pages.aim, "تتبع النقطة", "AimDotSnapToTarget")
 
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(0.56, 0, 1, 0)
-	lbl.Position = UDim2.new(0.22, 0, 0, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.TextColor3 = Color3.fromRGB(216, 180, 254)
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 10.5
-	lbl.ZIndex = 16
-	lbl.Parent = row
+mkToggle(pages.esp, "ESP اللوت", "LootESP")
+mkToggle(pages.esp, "ESP الهيل", "HealESP")
 
-	local plus = Instance.new("TextButton")
-	plus.Size = UDim2.new(0.18, 0, 0.8, 0)
-	plus.Position = UDim2.new(0.80, 0, 0.1, 0)
-	plus.BackgroundColor3 = Color3.fromRGB(45, 24, 72)
-	plus.Text = "+"
-	plus.TextColor3 = Color3.fromRGB(250, 204, 21)
-	plus.Font = Enum.Font.GothamBold
-	plus.TextSize = 13
-	plus.ZIndex = 16
-	plus.Parent = row
-	Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
+mkBtn(pages.cfg, "مدة الضغط +0.5s", function() CONFIG.HoldDuration = math.min(CONFIG.MaxHoldDuration, CONFIG.HoldDuration + 0.5); saveConfig() end)
+mkBtn(pages.cfg, "مدة الضغط -0.5s", function() CONFIG.HoldDuration = math.max(CONFIG.MinHoldDuration, CONFIG.HoldDuration - 0.5); saveConfig() end)
+mkBtn(pages.cfg, "FOV +20", function() CONFIG.AimFOV = math.min(380, CONFIG.AimFOV + 20); saveConfig() end)
+mkBtn(pages.cfg, "FOV -20", function() CONFIG.AimFOV = math.max(40, CONFIG.AimFOV - 20); saveConfig() end)
+mkBtn(pages.cfg, "حفظ الإعدادات", function() saveConfig(); statusLbl.Text = "تم الحفظ" end)
 
-	local function refresh(v)
-		local c = math.clamp(v, minV, maxV)
-		setVal(c)
-		lbl.Text = prefix .. string.format(fmt or "%.2f", c)
-		saveConfig()
-	end
-	refresh(getVal())
+showPage("main")
 
-	minus.MouseButton1Click:Connect(function() refresh(getVal() - step) end)
-	plus.MouseButton1Click:Connect(function() refresh(getVal() + step) end)
-	return function() refresh(getVal()) end
-end
-
-addBtn(pMain, "⚡ ضغط الغسيل (كلاسيك)", Color3.fromRGB(88, 28, 135), function()
-	task.spawn(function() holdWashClassic(CONFIG.HoldDuration, function(msg) hubStatus.Text = msg end) end)
-end)
-addBtn(pMain, "📌 حفظ المكان", Color3.fromRGB(36, 24, 58), function()
-	saveCurrentPlace(function(msg) hubStatus.Text = msg end)
-end)
-addBtn(pMain, "🚀 انتقال للمكان", Color3.fromRGB(36, 24, 58), function()
-	teleportToSavedPlace(function(msg) hubStatus.Text = msg end)
-end)
-addBtn(pMain, "🧹 فك الضغط فوراً", Color3.fromRGB(58, 22, 34), function()
-	forceReleaseWash()
-	hubStatus.Text = "الحالة: تم فك الضغط ✅"
-end)
-
-local _, syncAimbot = addToggle(pAim, "Aimbot (تتبع ناعم)", CONFIG.AimbotEnabled, function(v) CONFIG.AimbotEnabled = v end)
-local _, syncAimLock = addToggle(pAim, "Aim Lock (قفل مباشر)", CONFIG.AimLockEnabled, function(v) CONFIG.AimLockEnabled = v end)
-local _, syncWall = addToggle(pAim, "منع الشبك خلف الجدار", CONFIG.WallCheck, function(v) CONFIG.WallCheck = v end)
-
-local targetBtn
-targetBtn = addBtn(pAim, "🎯 الهدف: " .. (CONFIG.AimTargetPart == "Head" and "الرأس (Head)" or "الجذع (HRP)"), Color3.fromRGB(45, 24, 72), function()
-	CONFIG.AimTargetPart = (CONFIG.AimTargetPart == "Head") and "HumanoidRootPart" or "Head"
-	targetBtn.Text = "🎯 الهدف: " .. (CONFIG.AimTargetPart == "Head" and "الرأس (Head)" or "الجذع (HRP)")
-	saveConfig()
-end)
-
-local _, syncTeam = addToggle(pAim, "تجاهل اللواء / الفريق", CONFIG.TeamCheck, function(v) CONFIG.TeamCheck = v end)
-local _, syncFovCircle = addToggle(pAim, "دائرة FOV", CONFIG.ShowFOVCircle, function(v) CONFIG.ShowFOVCircle = v end)
-local _, syncAimDot = addToggle(pAim, "نقطة الإيم (Aim Dot)", CONFIG.ShowAimDot, function(v) CONFIG.ShowAimDot = v end)
-local _, syncDotSnap = addToggle(pAim, "تتبع النقطة للهدف", CONFIG.AimDotSnapToTarget, function(v) CONFIG.AimDotSnapToTarget = v end)
-
-local refreshFov = addStepper(pAim, "حجم FOV: ", 15, 30, 380, function() return CONFIG.AimFOV end, function(v) CONFIG.AimFOV = v end, "%.0f")
-local refreshSmooth = addStepper(pAim, "النعومة: ", 0.04, 0.04, 1.0, function() return CONFIG.AimSmoothness end, function(v) CONFIG.AimSmoothness = v end, "%.2f")
-
-local _, syncLootESP = addToggle(pESP, "ESP اللوت (صناديق/أدوات)", CONFIG.LootESP, function(v) CONFIG.LootESP = v end)
-local _, syncHealESP = addToggle(pESP, "ESP الهيل (علاج/إسعاف)", CONFIG.HealESP, function(v) CONFIG.HealESP = v end)
-local refreshLootDist = addStepper(pESP, "مدى ESP: ", 50, 50, 1200, function() return CONFIG.LootDetectRadius end, function(v) CONFIG.LootDetectRadius = v end, "%.0f studs")
-local refreshMaxTags = addStepper(pESP, "حد العلامات: ", 5, 10, 120, function() return CONFIG.MaxESPTags end, function(v) CONFIG.MaxESPTags = math.floor(v) end, "%.0f")
-addBtn(pESP, "🔄 تحديث كاش اللوت الآن", Color3.fromRGB(36, 24, 58), function()
-	task.spawn(rescanTrackedItems)
-	hubStatus.Text = "الحالة: تم تحديث الكاش ✅"
-end)
-
-local refreshHold = addStepper(pCfg, "مدة الضغط: ", 0.5, CONFIG.MinHoldDuration, CONFIG.MaxHoldDuration, function() return CONFIG.HoldDuration end, function(v) CONFIG.HoldDuration = v end, "%.1fs")
-local refreshWashX = addStepper(pCfg, "زر الغسيل X: ", 0.02, 0.05, 0.95, function() return CONFIG.WashButtonPos.X end, function(v) CONFIG.WashButtonPos = Vector2.new(v, CONFIG.WashButtonPos.Y) end, "%.2f")
-local refreshWashY = addStepper(pCfg, "زر الغسيل Y: ", 0.02, 0.15, 0.95, function() return CONFIG.WashButtonPos.Y end, function(v) CONFIG.WashButtonPos = Vector2.new(CONFIG.WashButtonPos.X, v) end, "%.2f")
-
-addBtn(pCfg, "💾 حفظ الإعدادات", Color3.fromRGB(34, 52, 42), function()
-	hubStatus.Text = saveConfig() and "الحالة: تم حفظ الإعدادات ✅" or "الحالة: فشل الحفظ"
-end)
-addBtn(pCfg, "📂 تحميل الإعدادات", Color3.fromRGB(34, 42, 62), function()
-	loadConfig()
-	syncAimbot(CONFIG.AimbotEnabled); syncAimLock(CONFIG.AimLockEnabled); syncWall(CONFIG.WallCheck)
-	targetBtn.Text = "🎯 الهدف: " .. (CONFIG.AimTargetPart == "Head" and "الرأس (Head)" or "الجذع (HRP)")
-	syncTeam(CONFIG.TeamCheck); syncFovCircle(CONFIG.ShowFOVCircle)
-	syncAimDot(CONFIG.ShowAimDot); syncDotSnap(CONFIG.AimDotSnapToTarget)
-	syncLootESP(CONFIG.LootESP); syncHealESP(CONFIG.HealESP)
-	refreshFov(); refreshSmooth(); refreshLootDist(); refreshMaxTags(); refreshHold(); refreshWashX(); refreshWashY()
-	hubStatus.Text = "الحالة: تم تحميل الإعدادات ✅"
-end)
-addBtn(pCfg, "↩️ إعادة ضبط المصنع", Color3.fromRGB(68, 22, 34), function()
-	for k, v in pairs(DEFAULT_CONFIG) do
-		if typeof(v) == "Vector2" then CONFIG[k] = Vector2.new(v.X, v.Y)
-		elseif type(v) == "table" then CONFIG[k] = table.clone(v)
-		else CONFIG[k] = v end
-	end
-	saveConfig()
-	hubStatus.Text = "الحالة: تمت إعادة الضبط ✅"
-end)
-
-switchTab("main")
-task.defer(function()
-	switchTab("main")
-end)
-
-local aimOverlay = Instance.new("ScreenGui")
-aimOverlay.Name = "A_1g_AimOverlay"
-aimOverlay.IgnoreGuiInset = true
-aimOverlay.ResetOnSpawn = false
-aimOverlay.DisplayOrder = 10
-aimOverlay.Parent = GuiParent
+local aimGui = Instance.new("ScreenGui")
+aimGui.Name = "A_1g_AimOverlay"
+aimGui.IgnoreGuiInset = true
+aimGui.ResetOnSpawn = false
+aimGui.Parent = GuiParent
 
 local fovCircle = Instance.new("Frame")
 fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
 fovCircle.BackgroundTransparency = 1
-fovCircle.Parent = aimOverlay
+fovCircle.Parent = aimGui
 Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
 local fovStroke = Instance.new("UIStroke", fovCircle)
 fovStroke.Color = Color3.fromRGB(250, 204, 21)
-fovStroke.Thickness = 1.4
 
 local aimDot = Instance.new("Frame")
 aimDot.AnchorPoint = Vector2.new(0.5, 0.5)
 aimDot.Size = UDim2.fromOffset(10, 10)
 aimDot.BackgroundColor3 = Color3.fromRGB(168, 85, 247)
-aimDot.BorderSizePixel = 0
-aimDot.Parent = aimOverlay
+aimDot.Parent = aimGui
 Instance.new("UICorner", aimDot).CornerRadius = UDim.new(1, 0)
-local dotStroke = Instance.new("UIStroke", aimDot)
-dotStroke.Color = Color3.fromRGB(250, 204, 21)
-dotStroke.Thickness = 1.5
 
-local function getClosestTargetPart()
-	local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
-	local candidates = {}
+local tagPool = {}
+task.spawn(function()
+	while task.wait(0.8) do
+		if not CONFIG.LootESP and not CONFIG.HealESP then
+			for _, bb in ipairs(tagPool) do bb.Enabled = false end
+			continue
+		end
+		local hrp = getHRP()
+		if not hrp then continue end
+		local list = {}
+		for obj, info in pairs(trackedItems) do
+			if not obj.Parent or not info.anchor.Parent then trackedItems[obj] = nil; continue end
+			if (info.kind == "loot" and not CONFIG.LootESP) or (info.kind == "heal" and not CONFIG.HealESP) then continue end
+			local d = (info.anchor.Position - hrp.Position).Magnitude
+			if d <= CONFIG.LootDetectRadius then table.insert(list, { info = info, d = d }) end
+		end
+		table.sort(list, function(a, b) return a.d < b.d end)
+		local n = math.min(#list, CONFIG.MaxESPTags)
+		for i = 1, n do
+			local bb = tagPool[i]
+			if not bb then
+				bb = Instance.new("BillboardGui")
+				bb.Size = UDim2.fromOffset(150, 24)
+				bb.StudsOffset = Vector3.new(0, 2, 0)
+				bb.AlwaysOnTop = true
+				bb.Parent = espFolder
+				local l = Instance.new("TextLabel", bb)
+				l.Name = "L"; l.Size = UDim2.fromScale(1, 1); l.BackgroundTransparency = 0.25; l.TextColor3 = Color3.fromRGB(250, 204, 21); l.Font = Enum.Font.GothamBold; l.TextSize = 10
+				tagPool[i] = bb
+			end
+			bb.Adornee = list[i].info.anchor
+			bb.Enabled = true
+			bb.L.Text = string.format("%s %s | %dm", list[i].info.kind == "heal" and "🩺" or "📦", list[i].info.name, math.floor(list[i].d))
+		end
+		for i = n + 1, #tagPool do tagPool[i].Enabled = false end
+	end
+end)
 
+RunService.RenderStepped:Connect(function()
+	local active = CONFIG.AimbotEnabled or CONFIG.AimLockEnabled
+	fovCircle.Visible = CONFIG.ShowFOVCircle and active
+	aimDot.Visible = CONFIG.ShowAimDot and active
+	if not active then return end
+
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	fovCircle.Position = UDim2.fromOffset(center.X, center.Y)
+	fovCircle.Size = UDim2.fromOffset(CONFIG.AimFOV * 2, CONFIG.AimFOV * 2)
+
+	local bestPart, bestPos, bestDist = nil, center, CONFIG.AimFOV
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr == LocalPlayer or isSameSquadOrTeam(plr) then continue end
 		local char = plr.Character
-		if not char then continue end
-
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		local part = char:FindFirstChild(CONFIG.AimTargetPart) or char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local part = char and (char:FindFirstChild(CONFIG.AimTargetPart) or char:FindFirstChild("HumanoidRootPart"))
 		if hum and hum.Health > 0 and part then
-			local sp, onScreen = Camera:WorldToViewportPoint(part.Position)
-			if onScreen and sp.Z > 0 then
-				local sp2 = Vector2.new(sp.X, sp.Y)
-				local d = (sp2 - center).Magnitude
-				if d < CONFIG.AimFOV then
-					table.insert(candidates, { part = part, char = char, pos = sp2, dist = d })
+			local sp, vis = Camera:WorldToViewportPoint(part.Position)
+			if vis and sp.Z > 0 then
+				local p2 = Vector2.new(sp.X, sp.Y)
+				local d = (p2 - center).Magnitude
+				if d < bestDist and hasClearLineOfSight(part, char) then
+					bestDist, bestPart, bestPos = d, part, p2
 				end
 			end
 		end
 	end
 
-	table.sort(candidates, function(a, b) return a.dist < b.dist end)
-	for i = 1, math.min(#candidates, 3) do
-		local c = candidates[i]
-		if hasClearLineOfSight(c.part, c.char) then
-			return c.part, c.pos
-		end
-	end
-	return nil, center
-end
-
-local tagPool = {}
-
-local function acquireTag(idx)
-	local bb = tagPool[idx]
-	if bb and bb.Parent == espFolder then return bb end
-
-	bb = Instance.new("BillboardGui")
-	bb.Name = "LH_Pool_" .. tostring(idx)
-	bb.Size = UDim2.fromOffset(162, 26)
-	bb.StudsOffset = Vector3.new(0, 2.2, 0)
-	bb.AlwaysOnTop = true
-	bb.Enabled = false
-	bb.Parent = espFolder
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Name = "Lbl"
-	lbl.Size = UDim2.fromScale(1, 1)
-	lbl.BackgroundTransparency = 0.24
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 10.5
-	lbl.Parent = bb
-	Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 7)
-
-	tagPool[idx] = bb
-	return bb
-end
-
-task.spawn(function()
-	local lastRescan = os.clock()
-	while task.wait(CONFIG.ESPUpdateInterval) do
-		if os.clock() - lastRescan >= CONFIG.ESPRescanInterval then
-			lastRescan = os.clock()
-			rescanTrackedItems()
-		end
-
-		if not CONFIG.LootESP and not CONFIG.HealESP then
-			for _, bb in ipairs(tagPool) do bb.Enabled = false end
-			continue
-		end
-
-		local hrp = getHRP()
-		if not hrp then continue end
-
-		local maxR2 = CONFIG.LootDetectRadius * CONFIG.LootDetectRadius
-		local nearby = {}
-
-		for obj, info in pairs(trackedItems) do
-			if not obj or not obj.Parent then
-				trackedItems[obj] = nil
-				continue
-			end
-			if info.kind == "loot" and not CONFIG.LootESP then continue end
-			if info.kind == "heal" and not CONFIG.HealESP then continue end
-
-			local anchor = info.anchor
-			if not anchor or not anchor.Parent then
-				anchor = getItemAnchor(obj)
-				info.anchor = anchor
-			end
-			if not anchor then continue end
-
-			local delta = anchor.Position - hrp.Position
-			local d2 = delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z
-			if d2 <= maxR2 then
-				table.insert(nearby, { info = info, anchor = anchor, dist = math.sqrt(d2) })
-			end
-		end
-
-		table.sort(nearby, function(a, b) return a.dist < b.dist end)
-
-		local shown = math.min(#nearby, CONFIG.MaxESPTags)
-		for i = 1, shown do
-			local entry = nearby[i]
-			local bb = acquireTag(i)
-			local lbl = bb:FindFirstChild("Lbl")
-			bb.Adornee = entry.anchor
-			bb.Enabled = true
-			if lbl then
-				local isHeal = entry.info.kind == "heal"
-				lbl.BackgroundColor3 = isHeal and Color3.fromRGB(16, 48, 32) or Color3.fromRGB(42, 30, 12)
-				lbl.TextColor3 = isHeal and Color3.fromRGB(110, 255, 180) or Color3.fromRGB(250, 204, 21)
-				lbl.Text = string.format("%s %s | %dm", isHeal and "🩺" or "📦", entry.info.name, math.floor(entry.dist))
-			end
-		end
-
-		for i = shown + 1, #tagPool do
-			tagPool[i].Enabled = false
-		end
-	end
-end)
-
-RunService.RenderStepped:Connect(function()
-	local view = Camera.ViewportSize
-	local center = Vector2.new(view.X * 0.5, view.Y * 0.5)
-	local aimActive = CONFIG.AimbotEnabled or CONFIG.AimLockEnabled
-
-	fovCircle.Visible = CONFIG.ShowFOVCircle and aimActive
-	fovCircle.Position = UDim2.fromOffset(center.X, center.Y)
-	fovCircle.Size = UDim2.fromOffset(CONFIG.AimFOV * 2, CONFIG.AimFOV * 2)
-
-	local target, screenPos = getClosestTargetPart()
-	aimDot.Visible = CONFIG.ShowAimDot and (aimActive or target ~= nil)
-	if target and CONFIG.AimDotSnapToTarget then
-		aimDot.Position = UDim2.fromOffset(screenPos.X, screenPos.Y)
-		aimDot.BackgroundColor3 = Color3.fromRGB(250, 204, 21)
-	else
-		aimDot.Position = UDim2.fromOffset(center.X, center.Y)
-		aimDot.BackgroundColor3 = Color3.fromRGB(168, 85, 247)
-	end
-
-	if aimActive and target then
-		local goalCF = CFrame.new(Camera.CFrame.Position, target.Position)
-		Camera.CFrame = CONFIG.AimLockEnabled and goalCF or Camera.CFrame:Lerp(goalCF, CONFIG.AimSmoothness)
+	aimDot.Position = (bestPart and CONFIG.AimDotSnapToTarget) and UDim2.fromOffset(bestPos.X, bestPos.Y) or UDim2.fromOffset(center.X, center.Y)
+	if bestPart then
+		local goal = CFrame.new(Camera.CFrame.Position, bestPart.Position)
+		Camera.CFrame = CONFIG.AimLockEnabled and goal or Camera.CFrame:Lerp(goal, CONFIG.AimSmoothness)
 	end
 end)
