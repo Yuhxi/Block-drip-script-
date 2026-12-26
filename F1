@@ -1,6 +1,6 @@
 -- ==========================================
--- A_1g | BlockSpin Island Fishing (Lv.75)
--- Merged: Auto-Cast + Auto-Minigame + Auto-Sell
+-- A_1g | BlockSpin Island Fishing (Lv.75) v2
+-- Fixed: Auto-Equip Rod + Proper Hold Cast + Strict Minigame Tracking
 -- ==========================================
 
 local Players = game:GetService("Players")
@@ -16,16 +16,17 @@ local Settings = {
     AutoFish = false,
     AutoMinigame = true,
     AutoSell = false,
-    PingCompensation = 0.04, -- تعويض البنق بالثانية
-    CastHoldTime = 0.85,     -- مدة ضغط الرمي لوزنية 75
-    TargetMargin = 0.05,     -- هامش الأمان داخل الهدف الأخضر
-    SellInterval = 60,       -- فترة البيع التلقائي بالثواني
+    AutoEquip = true,
+    PingCompensation = 0.03, -- تعويض البنق بالثانية (ارفعها شوي لو البنق عالي)
+    CastHoldTime = 0.85,     -- مدة الضغط المستمر للرمي (وزنية 75)
+    TargetMargin = 0.10,     -- هامش أمان داخل الهدف الأخضر (10%)
+    SellInterval = 60,
     SellCount = 0,
     Minimized = false
 }
 
--- تنظيف واجهة سابقة
-local GuiName = "A1g_BlockSpin_Fish75_Merged"
+-- تنظيف أي نسخة قديمة
+local GuiName = "A1g_BlockSpin_Fish75_V2"
 if CoreGui:FindFirstChild(GuiName) then
     CoreGui[GuiName]:Destroy()
 elseif PlayerGui:FindFirstChild(GuiName) then
@@ -38,24 +39,22 @@ ScreenGui.ResetOnSpawn = false
 pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = PlayerGui end
 
--- الإطار الرئيسي (أسود + بنفسجي نيون + ذهبي)
+-- الإطار الرئيسي (سوداء + بنفسجي نيون + ذهبي)
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 282, 0, 312)
-MainFrame.Position = UDim2.new(0.5, -141, 0.10, 0)
+MainFrame.Size = UDim2.new(0, 286, 0, 345)
+MainFrame.Position = UDim2.new(0.5, -143, 0.08, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Draggable = true
 MainFrame.Parent = ScreenGui
-
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
 
 local Stroke = Instance.new("UIStroke", MainFrame)
 Stroke.Color = Color3.fromRGB(168, 85, 247)
 Stroke.Thickness = 2
 
--- الهيدر + زر التصغير
 local Header = Instance.new("Frame", MainFrame)
 Header.Size = UDim2.new(1, 0, 0, 38)
 Header.BackgroundColor3 = Color3.fromRGB(24, 24, 34)
@@ -66,7 +65,7 @@ local Title = Instance.new("TextLabel", Header)
 Title.Size = UDim2.new(1, -60, 1, 0)
 Title.Position = UDim2.new(0, 12, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "A_1g • FISH 75 + AUTO SELL"
+Title.Text = "A_1g • FISH 75 [V2 FIXED]"
 Title.TextColor3 = Color3.fromRGB(250, 204, 21)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 13
@@ -82,13 +81,11 @@ MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
--- حاوية المحتوى (لإخفائها عند التصغير)
 local Body = Instance.new("Frame", MainFrame)
 Body.Size = UDim2.new(1, 0, 1, -42)
 Body.Position = UDim2.new(0, 0, 0, 42)
 Body.BackgroundTransparency = 1
 
--- شريط الحالة
 local StatusBar = Instance.new("Frame", Body)
 StatusBar.Size = UDim2.new(1, -24, 0, 28)
 StatusBar.Position = UDim2.new(0, 12, 0, 2)
@@ -99,7 +96,7 @@ local StatusLabel = Instance.new("TextLabel", StatusBar)
 StatusLabel.Size = UDim2.new(1, -12, 1, 0)
 StatusLabel.Position = UDim2.new(0, 8, 0, 0)
 StatusLabel.BackgroundTransparency = 1
-StatusLabel.Text = "■ STATUS: READY | SELLS: 0"
+StatusLabel.Text = "■ READY | SELLS: 0"
 StatusLabel.TextColor3 = Color3.fromRGB(220, 220, 235)
 StatusLabel.Font = Enum.Font.Code
 StatusLabel.TextSize = 11
@@ -110,16 +107,15 @@ local function UpdateStatus(msg, color)
     StatusLabel.TextColor3 = color or Color3.fromRGB(220, 220, 235)
 end
 
--- أزرار التبديل
 local function CreateToggle(text, yPos, defaultVal, callback)
     local Btn = Instance.new("TextButton", Body)
-    Btn.Size = UDim2.new(1, -24, 0, 32)
+    Btn.Size = UDim2.new(1, -24, 0, 30)
     Btn.Position = UDim2.new(0, 12, 0, yPos)
     Btn.BackgroundColor3 = defaultVal and Color3.fromRGB(126, 34, 206) or Color3.fromRGB(32, 32, 44)
     Btn.Text = text .. (defaultVal and " : ON" or " : OFF")
     Btn.TextColor3 = Color3.new(1, 1, 1)
     Btn.Font = Enum.Font.GothamSemibold
-    Btn.TextSize = 12
+    Btn.TextSize = 11
     Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 8)
 
     local state = defaultVal
@@ -131,37 +127,24 @@ local function CreateToggle(text, yPos, defaultVal, callback)
     end)
 end
 
-CreateToggle("AUTO MINIGAME (حل تلقائي)", 38, Settings.AutoMinigame, function(v)
+CreateToggle("AUTO MINIGAME (حل تلقائي ذكي)", 38, Settings.AutoMinigame, function(v)
     Settings.AutoMinigame = v
     UpdateStatus(v and "MINIGAME ON" or "MINIGAME OFF")
 end)
 
-CreateToggle("ISLAND LV.75 TIMING (وزنية 75)", 76, Settings.AutoFish, function(v)
+CreateToggle("AUTO FISH + HOLD CAST (رمي ووزنية)", 74, Settings.AutoFish, function(v)
     Settings.AutoFish = v
-    UpdateStatus(v and "CASTING LV.75..." or "PAUSED")
+    UpdateStatus(v and "AUTO FISH ON" or "PAUSED")
 end)
 
-CreateToggle("AUTO SELL FISH (بيع تلقائي)", 114, Settings.AutoSell, function(v)
+CreateToggle("AUTO EQUIP ROD (مسك السنارة تلقائي)", 110, Settings.AutoEquip, function(v)
+    Settings.AutoEquip = v
+end)
+
+CreateToggle("AUTO SELL FISH (بيع تلقائي)", 146, Settings.AutoSell, function(v)
     Settings.AutoSell = v
     UpdateStatus(v and "AUTO SELL ON" or "AUTO SELL OFF")
 end)
-
--- تحكم البنق
-local PingFrame = Instance.new("Frame", Body)
-PingFrame.Size = UDim2.new(1, -24, 0, 32)
-PingFrame.Position = UDim2.new(0, 12, 0, 154)
-PingFrame.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
-Instance.new("UICorner", PingFrame).CornerRadius = UDim.new(0, 8)
-
-local PingText = Instance.new("TextLabel", PingFrame)
-PingText.Size = UDim2.new(0.62, 0, 1, 0)
-PingText.Position = UDim2.new(0, 10, 0, 0)
-PingText.BackgroundTransparency = 1
-PingText.Text = string.format("PING OFFSET: %.2fs", Settings.PingCompensation)
-PingText.TextColor3 = Color3.fromRGB(250, 204, 21)
-PingText.Font = Enum.Font.Code
-PingText.TextSize = 11
-PingText.TextXAlignment = Enum.TextXAlignment.Left
 
 local function MakeMiniBtn(parent, txt, xOffset)
     local b = Instance.new("TextButton", parent)
@@ -175,21 +158,62 @@ local function MakeMiniBtn(parent, txt, xOffset)
     return b
 end
 
-local PMinus = MakeMiniBtn(PingFrame, "-", -72)
-local PPlus  = MakeMiniBtn(PingFrame, "+", -36)
-PMinus.MouseButton1Click:Connect(function()
+-- تحكم مدة وزنية الرمي (Cast Hold)
+local CastFrame = Instance.new("Frame", Body)
+CastFrame.Size = UDim2.new(1, -24, 0, 30)
+CastFrame.Position = UDim2.new(0, 12, 0, 184)
+CastFrame.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+Instance.new("UICorner", CastFrame).CornerRadius = UDim.new(0, 8)
+
+local CastText = Instance.new("TextLabel", CastFrame)
+CastText.Size = UDim2.new(0.62, 0, 1, 0)
+CastText.Position = UDim2.new(0, 10, 0, 0)
+CastText.BackgroundTransparency = 1
+CastText.Text = string.format("CAST HOLD: %.2fs", Settings.CastHoldTime)
+CastText.TextColor3 = Color3.fromRGB(192, 132, 252)
+CastText.Font = Enum.Font.Code
+CastText.TextSize = 11
+CastText.TextXAlignment = Enum.TextXAlignment.Left
+
+MakeMiniBtn(CastFrame, "-", -72).MouseButton1Click:Connect(function()
+    Settings.CastHoldTime = math.max(0.15, Settings.CastHoldTime - 0.05)
+    CastText.Text = string.format("CAST HOLD: %.2fs", Settings.CastHoldTime)
+end)
+MakeMiniBtn(CastFrame, "+", -36).MouseButton1Click:Connect(function()
+    Settings.CastHoldTime = math.min(2.50, Settings.CastHoldTime + 0.05)
+    CastText.Text = string.format("CAST HOLD: %.2fs", Settings.CastHoldTime)
+end)
+
+-- تحكم البنق
+local PingFrame = Instance.new("Frame", Body)
+PingFrame.Size = UDim2.new(1, -24, 0, 30)
+PingFrame.Position = UDim2.new(0, 12, 0, 220)
+PingFrame.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+Instance.new("UICorner", PingFrame).CornerRadius = UDim.new(0, 8)
+
+local PingText = Instance.new("TextLabel", PingFrame)
+PingText.Size = UDim2.new(0.62, 0, 1, 0)
+PingText.Position = UDim2.new(0, 10, 0, 0)
+PingText.BackgroundTransparency = 1
+PingText.Text = string.format("PING OFFSET: %.2fs", Settings.PingCompensation)
+PingText.TextColor3 = Color3.fromRGB(250, 204, 21)
+PingText.Font = Enum.Font.Code
+PingText.TextSize = 11
+PingText.TextXAlignment = Enum.TextXAlignment.Left
+
+MakeMiniBtn(PingFrame, "-", -72).MouseButton1Click:Connect(function()
     Settings.PingCompensation = math.max(0, Settings.PingCompensation - 0.01)
     PingText.Text = string.format("PING OFFSET: %.2fs", Settings.PingCompensation)
 end)
-PPlus.MouseButton1Click:Connect(function()
+MakeMiniBtn(PingFrame, "+", -36).MouseButton1Click:Connect(function()
     Settings.PingCompensation = math.min(0.25, Settings.PingCompensation + 0.01)
     PingText.Text = string.format("PING OFFSET: %.2fs", Settings.PingCompensation)
 end)
 
--- تحكم مؤقت البيع + زر بيع فوري
+-- تحكم مؤقت البيع
 local SellFrame = Instance.new("Frame", Body)
-SellFrame.Size = UDim2.new(1, -24, 0, 32)
-SellFrame.Position = UDim2.new(0, 12, 0, 192)
+SellFrame.Size = UDim2.new(1, -24, 0, 30)
+SellFrame.Position = UDim2.new(0, 12, 0, 256)
 SellFrame.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
 Instance.new("UICorner", SellFrame).CornerRadius = UDim.new(0, 8)
 
@@ -203,8 +227,15 @@ SellTimerText.Font = Enum.Font.Code
 SellTimerText.TextSize = 11
 SellTimerText.TextXAlignment = Enum.TextXAlignment.Left
 
-local SMinus = MakeMiniBtn(SellFrame, "-", -128)
-local SPlus  = MakeMiniBtn(SellFrame, "+", -92)
+MakeMiniBtn(SellFrame, "-", -128).MouseButton1Click:Connect(function()
+    Settings.SellInterval = math.max(15, Settings.SellInterval - 15)
+    SellTimerText.Text = string.format("SELL: %ds", Settings.SellInterval)
+end)
+MakeMiniBtn(SellFrame, "+", -92).MouseButton1Click:Connect(function()
+    Settings.SellInterval = math.min(300, Settings.SellInterval + 15)
+    SellTimerText.Text = string.format("SELL: %ds", Settings.SellInterval)
+end)
+
 local SellNowBtn = Instance.new("TextButton", SellFrame)
 SellNowBtn.Size = UDim2.new(0, 52, 0, 22)
 SellNowBtn.Position = UDim2.new(1, -56, 0.5, -11)
@@ -215,35 +246,89 @@ SellNowBtn.Font = Enum.Font.GothamBold
 SellNowBtn.TextSize = 10
 Instance.new("UICorner", SellNowBtn).CornerRadius = UDim.new(0, 5)
 
-SMinus.MouseButton1Click:Connect(function()
-    Settings.SellInterval = math.max(15, Settings.SellInterval - 15)
-    SellTimerText.Text = string.format("SELL: %ds", Settings.SellInterval)
-end)
-SPlus.MouseButton1Click:Connect(function()
-    Settings.SellInterval = math.min(300, Settings.SellInterval + 15)
-    SellTimerText.Text = string.format("SELL: %ds", Settings.SellInterval)
-end)
-
-local Footer = Instance.new("TextLabel", Body)
-Footer.Size = UDim2.new(1, 0, 0, 18)
-Footer.Position = UDim2.new(0, 0, 1, -22)
-Footer.BackgroundTransparency = 1
-Footer.Text = "A_1g / R41Ab5  •  MERGED BUILD"
-Footer.TextColor3 = Color3.fromRGB(130, 130, 150)
-Footer.Font = Enum.Font.Gotham
-Footer.TextSize = 10
-
 MinBtn.MouseButton1Click:Connect(function()
     Settings.Minimized = not Settings.Minimized
     Body.Visible = not Settings.Minimized
-    MainFrame.Size = Settings.Minimized and UDim2.new(0, 210, 0, 38) or UDim2.new(0, 282, 0, 312)
+    MainFrame.Size = Settings.Minimized and UDim2.new(0, 210, 0, 38) or UDim2.new(0, 286, 0, 345)
     MinBtn.Text = Settings.Minimized and "+" or "—"
 end)
 
 -- ==========================================
--- دوال الضغط، اللعبة المصغرة، والبيع التلقائي
+-- 1) إمساك السنارة تلقائياً
 -- ==========================================
-local function TapScreen()
+local function GetEquippedRod()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _, item in ipairs(char:GetChildren()) do
+        if item:IsA("Tool") then
+            local n = string.lower(item.Name)
+            if n:find("rod") or n:find("fish") or n:find("سنارة") or n:find("صيد") then
+                return item
+            end
+        end
+    end
+    return nil
+end
+
+local function EquipRodIfNeeded()
+    if not Settings.AutoEquip then return GetEquippedRod() end
+    local equipped = GetEquippedRod()
+    if equipped then return equipped end
+
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if hum and backpack then
+        for _, item in ipairs(backpack:GetChildren()) do
+            if item:IsA("Tool") then
+                local n = string.lower(item.Name)
+                if n:find("rod") or n:find("fish") or n:find("سنارة") or n:find("صيد") then
+                    hum:EquipTool(item)
+                    task.wait(0.25)
+                    return item
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- ==========================================
+-- 2) بحث دقيق عن اللعبة المصغرة (نفس الشريط)
+-- ==========================================
+local function IsGreen(c)
+    return (c.G > 0.65 and c.R < 0.35 and c.B < 0.35)
+end
+
+local function IsWhite(c)
+    return (c.R > 0.85 and c.G > 0.85 and c.B > 0.85)
+end
+
+local function FindMinigamePair()
+    -- نجمع فقط العناصر اللي لها نفس الأب (Bar) ومرتبة بنفس المحور العمودي
+    for _, parent in ipairs(PlayerGui:GetDescendants()) do
+        if parent:IsA("GuiObject") and parent.Visible and parent.AbsoluteSize.X > 120 and parent.AbsoluteSize.Y <= 80 then
+            local needle, green = nil, nil
+            for _, child in ipairs(parent:GetChildren()) do
+                if child:IsA("GuiObject") and child.Visible then
+                    local sz = child.AbsoluteSize
+                    local bg = child.BackgroundColor3
+                    if IsGreen(bg) and sz.X >= 18 and sz.X < parent.AbsoluteSize.X * 0.7 and sz.Y >= 8 then
+                        green = child
+                    elseif IsWhite(bg) and sz.X <= 10 and sz.Y >= 12 then
+                        needle = child
+                    end
+                end
+            end
+            if needle and green then
+                return needle, green
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function TapScreenAtCenter()
     local cam = workspace.CurrentCamera
     local cx = cam and (cam.ViewportSize.X / 2) or 400
     local cy = cam and (cam.ViewportSize.Y / 2) or 300
@@ -252,28 +337,20 @@ local function TapScreen()
     VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
 end
 
-local function FindMinigameElements()
-    local needle, greenZone = nil, nil
-    for _, obj in ipairs(PlayerGui:GetDescendants()) do
-        if obj:IsA("GuiObject") and obj.Visible then
-            local name = string.lower(obj.Name)
-            local bg = obj.BackgroundColor3
-            if (name:find("green") or name:find("target") or name:find("zone"))
-                or (bg.G > 0.65 and bg.R < 0.35 and bg.B < 0.35 and obj.AbsoluteSize.X > 15 and obj.AbsoluteSize.Y > 8) then
-                greenZone = obj
-            elseif (name:find("needle") or name:find("pointer") or name:find("bar") or name:find("line"))
-                or (bg.R > 0.85 and bg.G > 0.85 and bg.B > 0.85 and obj.AbsoluteSize.X <= 12 and obj.AbsoluteSize.Y >= 15) then
-                needle = obj
-            end
-        end
-    end
-    return needle, greenZone
+local function HoldCast(duration)
+    local cam = workspace.CurrentCamera
+    local cx = cam and (cam.ViewportSize.X / 2) or 400
+    local cy = cam and (cam.ViewportSize.Y / 2) or 300
+    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+    task.wait(duration)
+    VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
 end
 
+-- ==========================================
+-- 3) البيع التلقائي
+-- ==========================================
 local function TriggerAutoSell()
     local sold = false
-
-    -- 1) البحث عن RemoteEvent خاص بالبيع
     for _, rem in ipairs(ReplicatedStorage:GetDescendants()) do
         if rem:IsA("RemoteEvent") then
             local n = string.lower(rem.Name)
@@ -284,8 +361,6 @@ local function TriggerAutoSell()
             end
         end
     end
-
-    -- 2) ضغط زر بيع ظاهر في الواجهة إن وُجد
     for _, btn in ipairs(PlayerGui:GetDescendants()) do
         if (btn:IsA("TextButton") or btn:IsA("ImageButton")) and btn.Visible then
             local txt = string.lower((btn:IsA("TextButton") and btn.Text or "") .. " " .. btn.Name)
@@ -299,50 +374,47 @@ local function TriggerAutoSell()
             end
         end
     end
-
     Settings.SellCount += 1
     UpdateStatus(sold and "AUTO SOLD FISH!" or "SELL PINGED", Color3.fromRGB(74, 222, 128))
 end
 
 SellNowBtn.MouseButton1Click:Connect(TriggerAutoSell)
 
--- مراقبة اللعبة المصغرة
+-- مراقبة اللعبة المصغرة بدقة
 local LastHit = 0
 RunService.RenderStepped:Connect(function()
     if not Settings.AutoMinigame then return end
-    if tick() - LastHit < 0.35 then return end
+    if tick() - LastHit < 0.45 then return end
 
-    local needle, greenZone = FindMinigameElements()
-    if needle and greenZone then
-        local nX = needle.AbsolutePosition.X + (needle.AbsoluteSize.X / 2)
-        local gStart = greenZone.AbsolutePosition.X
-        local gEnd = gStart + greenZone.AbsoluteSize.X
-        local margin = greenZone.AbsoluteSize.X * Settings.TargetMargin
-        local offsetPx = Settings.PingCompensation * 100
+    local needle, green = FindMinigamePair()
+    if needle and green then
+        local nCenter = needle.AbsolutePosition.X + (needle.AbsoluteSize.X / 2)
+        local gStart = green.AbsolutePosition.X
+        local gEnd = gStart + green.AbsoluteSize.X
+        local margin = green.AbsoluteSize.X * Settings.TargetMargin
+        local offsetPx = Settings.PingCompensation * 120
 
-        if (nX + offsetPx) >= (gStart + margin) and (nX - offsetPx) <= (gEnd - margin) then
+        if (nCenter + offsetPx) >= (gStart + margin) and (nCenter - offsetPx) <= (gEnd - margin) then
             LastHit = tick()
-            UpdateStatus("TARGET HIT!", Color3.fromRGB(74, 222, 128))
-            task.spawn(TapScreen)
+            UpdateStatus("HIT GREEN!", Color3.fromRGB(74, 222, 128))
+            task.spawn(TapScreenAtCenter)
         end
     end
 end)
 
--- حلقة الرمي التلقائي لوزنية 75
+-- حلقة الصيد والرمي الصحيح
 task.spawn(function()
     while true do
-        task.wait(0.25)
+        task.wait(0.3)
         if Settings.AutoFish then
-            local needle, greenZone = FindMinigameElements()
-            if not (needle and greenZone) then
-                UpdateStatus("CASTING LV.75...", Color3.fromRGB(250, 204, 21))
-                TapScreen()
-                task.wait(Settings.CastHoldTime)
-                local cam = workspace.CurrentCamera
-                local cx = cam and (cam.ViewportSize.X / 2) or 400
-                local cy = cam and (cam.ViewportSize.Y / 2) or 300
-                VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
-                task.wait(2.2)
+            local rod = EquipRodIfNeeded()
+            local needle, green = FindMinigamePair()
+            if rod and not (needle and green) then
+                UpdateStatus("CASTING HOLD...", Color3.fromRGB(192, 132, 252))
+                HoldCast(Settings.CastHoldTime)
+                task.wait(2.5)
+            elseif not rod then
+                UpdateStatus("NO ROD FOUND!", Color3.fromRGB(248, 113, 113))
             end
         end
     end
